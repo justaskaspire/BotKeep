@@ -430,7 +430,7 @@ async function callBotkeep(env, action) {
 
   const workloads = findNamedWorkloads(list.data, "just.a.bot");
   if (workloads.length === 0) {
-    return { ok: false, message: 'I couldn't find just.a.bot in the Botkeep account connected to this manager.' };
+    return { ok: false, message: "I couldn't find just.a.bot in the Botkeep account connected to this manager." };
   }
   if (workloads.length > 1) {
     return { ok: false, message: 'Multiple workloads named "just.a.bot" were found. Refusing to choose one automatically.' };
