@@ -1,13 +1,8 @@
-# Copy to .dev.vars locally. Never commit real credentials.
+# Local-only values. Never commit real credentials.
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_WEBHOOK_SECRET=
+BOTKEEP_API_KEY=
+
 ALLOWED_TELEGRAM_CHAT_ID=
 ALLOWED_TELEGRAM_USER_ID=
-
-BOTKEEP_API_BASE_URL=
-BOTKEEP_API_KEY=
-BOTKEEP_AUTH_HEADER_NAME=Authorization
-BOTKEEP_AUTH_PREFIX=Bearer 
-
-# Leave routes empty until Botkeep's actual endpoint documentation is confirmed.
-BOTKEEP_ROUTES_JSON={}
+BOTKEEP_API_BASE_URL=https://api.botkeep.cloud
