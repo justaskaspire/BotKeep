@@ -1,39 +1,49 @@
 # BotKeep Manager
 
-Private Telegram dashboard for the Botkeep workload `just.a.bot`, running on Cloudflare Workers.
+A private Telegram dashboard for monitoring and controlling the Botkeep workload named `just.a.bot`. It runs on Cloudflare Workers.
 
-## Commands
+## Telegram commands
 
-- `/start` — open the dashboard
-- `/status` — workload status
-- `/logs` — recent logs
-- `/storage` — storage details, when provided by the API
-- `/resources` — CPU and memory details, when provided by the API
-- `/github`, `/update` — show the latest commit on the configured GitHub repository and branch
-- `/deploy` — show Botkeep's documented GitHub deployment steps
-- `/restart`, `/stop`, `/startbot` — control the workload (confirmation required)
+- `/start` or `/help` — open the dashboard
+- `/status` — check whether the workload is running
+- `/logs` — read recent console output
+- `/storage` — view storage information, when Botkeep provides it
+- `/resources` — view CPU and memory information, when provided
+- `/github` or `/update` — check the latest GitHub commit
+- `/pull` — request a restart; pulling the latest revision depends on Botkeep's Pull on start setting
+- `/deploy` — show the documented deployment steps
+- `/restart`, `/stop`, `/startbot` — control the workload after confirmation
 
-The bot only responds in the configured private Telegram chat and optionally checks the Telegram user ID. It does not store chat history.
+## Project layout
+
+- `src/index.js` — small Cloudflare Worker entry point
+- `src/app.js` — request routing and manager workflow
+- `src/botkeep/formatter.js` — converts API responses into readable Telegram messages
+- `src/telegram/`, `src/github/`, `src/security/`, `src/utils/` — reserved areas for the next focused extractions
+
+## Plain-language output
+
+BotKeep API responses are presented as readable labels and short explanations, not raw JSON. Missing CPU, memory, or storage measurements are reported as unavailable rather than guessed. Sensitive fields are omitted from normal status output.
+
+## Access and privacy
+
+The manager only responds in the configured private Telegram chat and can additionally restrict access to one Telegram user ID. It does not store chat history. Keep all credentials in Cloudflare Worker secrets; never commit them.
 
 ## Cloudflare configuration
 
-Required Worker secrets:
-
+Required secrets:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
 - `BOTKEEP_API_KEY`
 
-Required Worker variables:
-
+Required variables:
 - `ALLOWED_TELEGRAM_CHAT_ID`
 - `ALLOWED_TELEGRAM_USER_ID`
-- `BOTKEEP_API_BASE_URL` — currently `https://api.botkeep.cloud`
+- `BOTKEEP_API_BASE_URL` — `https://api.botkeep.cloud`
 - `GITHUB_REPOSITORY` — optional; defaults to `justaskaspire/just.a.bot`
 - `GITHUB_BRANCH` — optional; defaults to `main`
 
-The API key and Telegram credentials must remain secrets. Never put them in source files or commit them.
-
-## Deploy
+## Local checks and deployment
 
 ```sh
 npm install
@@ -42,28 +52,12 @@ npx wrangler login
 npm run deploy
 ```
 
-After deployment, register the Telegram webhook at:
+Register the Telegram webhook at `https://<worker-subdomain>.workers.dev/telegram/webhook` and use the same secret configured as `TELEGRAM_WEBHOOK_SECRET`.
 
-`https://<worker-subdomain>.workers.dev/telegram/webhook`
+## Important limitations
 
-Use Telegram's `setWebhook` method and set its `secret_token` to the same value as `TELEGRAM_WEBHOOK_SECRET`.
-
-## Local development
-
-Copy `.dev.vars.example` to `.dev.vars`, fill in test credentials, then run:
-
-```sh
-npm install
-npm run check
-npm run dev
-```
-
-Never commit `.dev.vars`.
-
-## Notes
-
-- Botkeep requests are restricted to the official HTTPS API origin.
-- Storage and live CPU/RAM usage are shown only when the API returns those fields. Missing metrics are reported honestly.
-- A successful start/stop/restart response is an acknowledgement, not proof the workload reached its target state; check `/status`.
-- GitHub commit checks use the public GitHub REST API and do not require a GitHub token for this public repository.
-- `/deploy` is guidance only. Botkeep's published GitHub guide describes selecting and applying a revision in the dashboard; it does not document a supported Developer API endpoint for triggering that GitHub import/deployment. The manager therefore does not pretend a deployment was triggered.
+- Botkeep requests are restricted to the official HTTPS API host.
+- A successful start, stop, or restart response confirms that Botkeep accepted the request; it does not prove the workload reached the requested state. Check `/status`.
+- `/storage` and `/resources` only show metrics actually returned by Botkeep.
+- `/deploy` is guidance only. Botkeep's published workflow describes applying a repository revision in its dashboard; no supported Developer API endpoint for triggering that import/deployment is documented here.
+- The `/pull` action maps to a restart. Pulling the newest GitHub revision requires Pull on start to be enabled in Botkeep.
