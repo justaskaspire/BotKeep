@@ -163,8 +163,8 @@ async function handleCallback(query, env) {
     const output = result.ok
       ? action === "pull"
         ? "Botkeep accepted the restart request. It will pull the newest GitHub code only if “Pull on start” is enabled in your Botkeep settings. After the restart, use /status to check the app."
-        : `Botkeep accepted the ${label.toLowerCase()} request. Check /status to verify the actual runtime state.`
-      : `${label} request failed: ${result.message}`;
+        : `Botkeep accepted your request to ${label.toLowerCase()} the app. Use /status in a moment to check what happened.`
+      : `I couldn't ${label.toLowerCase()} the app: ${result.message}`;
     await editMessage(env, chat, message.message_id, output, dashboardKeyboard());
   }
 }
@@ -375,8 +375,8 @@ async function runReadAction(env, chatId, action, title, redact = false) {
     } else {
       data = {
         note: action === "storage"
-          ? "No storage fields were returned in workload details. The Developer API does not document a separate storage-usage endpoint."
-          : "No CPU/RAM usage fields were returned. The Developer API documents resource-limit updates, not a separate live usage endpoint.",
+          ? "Botkeep hasn't provided any storage measurements for this app."
+          : "Botkeep hasn't provided any live processor or memory measurements for this app.",
         workloadDetails: data,
       };
     }
@@ -430,7 +430,7 @@ async function callBotkeep(env, action) {
 
   const workloads = findNamedWorkloads(list.data, "just.a.bot");
   if (workloads.length === 0) {
-    return { ok: false, message: 'No workload named "just.a.bot" was found in the API key scope.' };
+    return { ok: false, message: 'I couldn't find just.a.bot in the Botkeep account connected to this manager.' };
   }
   if (workloads.length > 1) {
     return { ok: false, message: 'Multiple workloads named "just.a.bot" were found. Refusing to choose one automatically.' };
