@@ -78,6 +78,9 @@ async function handleMessage(message, env) {
     case "/update":
       await runGitHubUpdateCheck(env, chat);
       break;
+    case "/pull":
+      await askConfirmation(env, chat, "pull");
+      break;
     case "/deploy":
       await sendMessage(env, chat, await deploymentGuidance(env));
       break;
@@ -130,7 +133,7 @@ async function handleCallback(query, env) {
 
   if (data.startsWith("ask:")) {
     const action = data.slice(4);
-    if (!["restart", "stop", "start"].includes(action)) {
+    if (!["restart", "stop", "start", "pull"].includes(action)) {
       await answerCallback(env, query.id, "Unknown action.");
       return;
     }
@@ -147,15 +150,18 @@ async function handleCallback(query, env) {
 
   if (data.startsWith("confirm:")) {
     const action = data.slice(8);
-    if (!["restart", "stop", "start"].includes(action)) {
+    if (!["restart", "stop", "start", "pull"].includes(action)) {
       await answerCallback(env, query.id, "Unknown action.");
       return;
     }
     await answerCallback(env, query.id, "Sending request…");
-    const result = await callBotkeep(env, action);
+    const botkeepAction = action === "pull" ? "restart" : action;
+    const result = await callBotkeep(env, botkeepAction);
     const label = action === "start" ? "Start" : action[0].toUpperCase() + action.slice(1);
     const output = result.ok
-      ? `Botkeep accepted the ${label.toLowerCase()} request. Check /status to verify the actual runtime state.`
+      ? action === "pull"
+        ? "Botkeep accepted the restart request. The latest GitHub commit will be pulled only if Pull on start is enabled for this workload in Botkeep's GitHub settings. Check /logs and /status after it restarts."
+        : `Botkeep accepted the ${label.toLowerCase()} request. Check /status to verify the actual runtime state.`
       : `${label} request failed: ${result.message}`;
     await editMessage(env, chat, message.message_id, output, dashboardKeyboard());
   }
@@ -184,6 +190,7 @@ function dashboardText() {
     "/resources CPU & memory",
     "/github     Latest GitHub commit",
     "/update    Check for updates",
+    "/pull       Pull latest GitHub commit (requires pull-on-start)",
     "/deploy    Deployment instructions",
     "",
     "CONTROL",
@@ -207,6 +214,7 @@ function dashboardKeyboard() {
         { text: "⚙️ Resources", callback_data: "read:resources" },
       ],
       [{ text: "🐙 GitHub update", callback_data: "read:github" }],
+      [{ text: "⬇️ Pull latest commit", callback_data: "ask:pull" }],
       [
         { text: "🔄 Restart", callback_data: "ask:restart" },
         { text: "⏹ Stop", callback_data: "ask:stop" },
@@ -338,7 +346,10 @@ async function deploymentGuidance(env) {
 
 async function askConfirmation(env, chatId, action) {
   const label = action === "start" ? "start" : action;
-  await sendMessage(env, chatId, `Confirm: ${label} just.a.bot?`, {
+  const prompt = action === "pull"
+    ? "Pull latest GitHub commit and restart just.a.bot? This requires Pull on start to be enabled in Botkeep's GitHub settings."
+    : `Confirm: ${label} just.a.bot?`;
+  await sendMessage(env, chatId, prompt, {
     inline_keyboard: [[
       { text: "✅ Confirm", callback_data: `confirm:${action}` },
       { text: "Cancel", callback_data: `cancel:${action}` },
