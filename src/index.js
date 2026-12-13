@@ -55,7 +55,7 @@ async function handleMessage(message, env) {
   const text = (message.text || "").trim();
   if (!text.startsWith("/")) return;
 
-  const command = text.split(/\\s+/, 1)[0].split("@")[0].toLowerCase();
+  const command = text.split(/\s+/, 1)[0].split("@")[0].toLowerCase();
   const chat = String(chatId);
 
   switch (command) {
@@ -333,7 +333,7 @@ async function telegram(env, method, payload) {
 
 function redactSensitiveText(value) {
   return String(value)
-    .replace(/(authorization|api[_-]?key|token|password|secret)(["'\\s:=]+)[^"'\\s,}]+/gi, "$1$2[REDACTED]")
+    .replace(/(authorization|api[_-]?key|token|password|secret)(["'\s:=]+)[^"'\s,}]+/gi, "$1$2[REDACTED]")
     .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TELEGRAM_TOKEN]");
 }
 
