@@ -228,23 +228,65 @@ async function runGitHubUpdateCheck(env, chatId) {
     const endpoint = new URL("https://api.github.com/repos/" + repository + "/commits");
     endpoint.searchParams.set("sha", branch);
     endpoint.searchParams.set("per_page", "1");
-    const response = await fetch(endpoint, {
-      headers: {
+
+    // Cache the latest-commit response briefly to avoid repeated API calls.
+    const cache = caches.default;
+    const cacheKey = new Request(endpoint.toString(), { method: "GET" });
+    let cached = await cache.match(cacheKey);
+    let commits;
+
+    if (cached) {
+      commits = await cached.json();
+    } else {
+      const headers = {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "BotKeep-Manager",
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (response.status === 403 || response.status === 429) {
-      await sendMessage(env, chatId, "GitHub rate limit reached. Please try again later.");
-      return;
+      };
+      if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
+
+      const response = await fetch(endpoint, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (response.status === 403 || response.status === 429) {
+        const remaining = response.headers.get("x-ratelimit-remaining");
+        const reset = response.headers.get("x-ratelimit-reset");
+        const retryAfter = response.headers.get("retry-after");
+        const body = await response.json().catch(() => ({}));
+        const isRateLimited = response.status === 429 || remaining === "0" ||
+          /rate limit|secondary rate/i.test(String(body.message || ""));
+
+        if (isRateLimited) {
+          let wait = "";
+          if (retryAfter && /^\\d+$/.test(retryAfter)) {
+            wait = " Retry after about " + retryAfter + " seconds.";
+          } else if (remaining === "0" && reset && /^\\d+$/.test(reset)) {
+            const seconds = Math.max(0, Number(reset) - Math.floor(Date.now() / 1000));
+            wait = " Try again in about " + seconds + " seconds (UTC reset time available from GitHub).";
+          } else {
+            wait = " Wait at least 60 seconds before retrying.";
+          }
+          await sendMessage(env, chatId, "GitHub API rate limit reached." + wait);
+        } else {
+          await sendMessage(env, chatId, "GitHub denied the request (HTTP " + response.status + "): " +
+            cleanDisplayText(body.message || "Check GITHUB_TOKEN permissions.", 250));
+        }
+        return;
+      }
+
+      if (!response.ok) {
+        await sendMessage(env, chatId, "GitHub check failed (HTTP " + response.status + ").");
+        return;
+      }
+
+      commits = await response.json();
+      const cacheResponse = new Response(JSON.stringify(commits), {
+        headers: { "Cache-Control": "public, max-age=60", "Content-Type": "application/json" },
+      });
+      await cache.put(cacheKey, cacheResponse);
     }
-    if (!response.ok) {
-      await sendMessage(env, chatId, "GitHub check failed (HTTP " + response.status + ").");
-      return;
-    }
-    const commits = await response.json();
     const commit = Array.isArray(commits) ? commits[0] : null;
     if (!commit?.sha || !commit.commit) {
       await sendMessage(env, chatId, "No commit was returned for " + repository + " (" + branch + ").");
