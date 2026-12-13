@@ -234,12 +234,57 @@ async function runReadAction(env, chatId, action, title, redact = false) {
     }
   }
 
-  let output = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+  let output = formatBotkeepData(data, action);
   if (redact) output = redactSensitiveText(output);
-  if (!output) output = "(Botkeep returned an empty response.)";
-  await sendMessage(env, chatId, title + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT));
+  if (!output) output = "No details were provided by Botkeep.";
+  await sendMessage(env, chatId, "✦ " + title + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT));
 }
 
+function formatBotkeepData(data, action) {
+  if (data == null || data === "") return "No details were provided by Botkeep.";
+  if (typeof data === "string") return data.trim();
+  if (action === "logs") {
+    const lines = findLogLines(data);
+    if (lines.length) return lines.slice(-35).map(line => "• " + line).join("\n");
+  }
+  const rows = [];
+  const hidden = /^(environment|env|secrets|token|api.?key|password|authorization)$/i;
+  const preferred = /^(status|state|name|workload|runtime|uptime|cpu|memory|ram|disk|storage|used|total|available|limit|usage|created.?at|updated.?at|region|message|error)$/i;
+  function label(key) {
+    return String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  }
+  function render(value, key) {
+    if (value == null || value === "") return "—";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (["string", "number"].includes(typeof value)) return String(value).length > 220 ? String(value).slice(0, 217) + "…" : String(value);
+    if (Array.isArray(value)) return value.length ? (value.every(v => ["string", "number", "boolean"].includes(typeof v)) ? value.slice(0, 8).join(", ") : value.length + " items") : "None";
+    return "";
+  }
+  function walk(value, depth = 0) {
+    if (!value || typeof value !== "object" || depth > 3 || rows.length >= 22) return;
+    if (Array.isArray(value)) { for (const item of value.slice(0, 8)) walk(item, depth + 1); return; }
+    const entries = Object.entries(value).filter(([key]) => !hidden.test(key));
+    entries.sort((a,b) => Number(preferred.test(b[0])) - Number(preferred.test(a[0])));
+    for (const [key, child] of entries) {
+      if (rows.length >= 22) break;
+      const text = render(child, key);
+      if (text) rows.push("• " + label(key) + ": " + text);
+      else walk(child, depth + 1);
+    }
+  }
+  walk(data);
+  return rows.length ? rows.join("\n") : "Botkeep responded, but no readable details were available.";
+}
+
+function findLogLines(data) {
+  if (typeof data === "string") return data.split(/\r?\n/).filter(Boolean);
+  if (Array.isArray(data)) return data.map(item => typeof item === "string" ? item : item && typeof item === "object" ? [item.timestamp || item.time, item.level, item.message || item.text || item.log].filter(Boolean).join(" · ") : String(item)).filter(Boolean);
+  if (data && typeof data === "object") {
+    for (const key of ["logs", "lines", "items", "entries", "data", "results"]) if (data[key] != null) { const lines = findLogLines(data[key]); if (lines.length) return lines; }
+    if (data.message || data.text || data.log) return [String(data.message || data.text || data.log)];
+  }
+  return [];
+}
 function collectMatchingFields(value, pattern, prefix = "", found = [], depth = 0) {
   if (!value || typeof value !== "object" || depth > 5) return found;
   for (const [key, child] of Object.entries(value)) {
