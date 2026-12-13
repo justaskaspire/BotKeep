@@ -214,19 +214,40 @@ async function askConfirmation(env, chatId, action) {
 async function runReadAction(env, chatId, action, title, redact = false) {
   const result = await callBotkeep(env, action);
   if (!result.ok) {
-    await sendMessage(env, chatId, `${title} unavailable: ${result.message}`);
+    await sendMessage(env, chatId, title + " unavailable: " + result.message);
     return;
   }
 
-  let output;
-  if (typeof result.data === "string") {
-    output = result.data;
-  } else {
-    output = JSON.stringify(result.data, null, 2);
+  let data = result.data;
+  if (action === "storage" || action === "resources") {
+    const terms = action === "storage" ? /storage|disk|volume/i : /memory|ram|cpu|resource/i;
+    const matches = collectMatchingFields(data, terms);
+    if (matches.length) {
+      data = Object.fromEntries(matches);
+    } else {
+      data = {
+        note: action === "storage"
+          ? "No storage fields were returned in workload details. The Developer API does not document a separate storage-usage endpoint."
+          : "No CPU/RAM usage fields were returned. The Developer API documents resource-limit updates, not a separate live usage endpoint.",
+        workloadDetails: data,
+      };
+    }
   }
+
+  let output = typeof data === "string" ? data : JSON.stringify(data, null, 2);
   if (redact) output = redactSensitiveText(output);
   if (!output) output = "(Botkeep returned an empty response.)";
-  await sendMessage(env, chatId, `${title}\n\n${output.slice(0, MAX_TELEGRAM_TEXT)}`);
+  await sendMessage(env, chatId, title + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT));
+}
+
+function collectMatchingFields(value, pattern, prefix = "", found = [], depth = 0) {
+  if (!value || typeof value !== "object" || depth > 5) return found;
+  for (const [key, child] of Object.entries(value)) {
+    const path = prefix ? prefix + "." + key : key;
+    if (pattern.test(key)) found.push([path, child]);
+    if (child && typeof child === "object") collectMatchingFields(child, pattern, path, found, depth + 1);
+  }
+  return found.slice(0, 30);
 }
 
 async function callBotkeep(env, action) {
@@ -234,60 +255,97 @@ async function callBotkeep(env, action) {
     return { ok: false, message: "Botkeep API base URL or API key is not configured." };
   }
 
-  let routes;
-  try {
-    routes = JSON.parse(env.BOTKEEP_ROUTES_JSON || "{}");
-  } catch {
-    return { ok: false, message: "BOTKEEP_ROUTES_JSON is not valid JSON." };
+  const allowedActions = ["status", "logs", "storage", "resources", "restart", "stop", "start"];
+  if (!allowedActions.includes(action)) return { ok: false, message: "Unsupported Botkeep action." };
+
+  const list = await botkeepRequest(env, "/api/v1/developer/workloads?limit=100");
+  if (!list.ok) return list;
+
+  const workloads = findNamedWorkloads(list.data, "just.a.bot");
+  if (workloads.length === 0) {
+    return { ok: false, message: 'No workload named "just.a.bot" was found in the API key scope.' };
+  }
+  if (workloads.length > 1) {
+    return { ok: false, message: 'Multiple workloads named "just.a.bot" were found. Refusing to choose one automatically.' };
   }
 
-  const route = routes[action];
-  if (!route || typeof route.path !== "string" || !route.path.startsWith("/")) {
-    return { ok: false, message: `The "${action}" endpoint has not been configured. No endpoint is assumed.` };
+  const workloadId = workloads[0].id;
+  if (action === "logs") {
+    return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId) + "/logs?lines=100");
+  }
+  if (["restart", "stop", "start"].includes(action)) {
+    return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId) + "/actions", {
+      method: "POST",
+      body: { action: action },
+      idempotency: true,
+    });
   }
 
-  const method = String(route.method || (["status", "logs", "storage", "resources"].includes(action) ? "GET" : "POST")).toUpperCase();
-  if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-    return { ok: false, message: "Configured HTTP method is not allowed." };
-  }
+  return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId));
+}
 
+function findNamedWorkloads(payload, wantedName) {
+  const roots = [payload?.items, payload?.workloads, payload?.data, payload?.results, payload];
+  const candidates = [];
+  const seen = new Set();
+  const visit = (value, depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 6 || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    const name = value.name ?? value.workloadName ?? value.workload_name;
+    const id = value.id ?? value.workloadId ?? value.workload_id;
+    if (typeof name === "string" && name.trim() === wantedName && (typeof id === "string" || typeof id === "number")) {
+      candidates.push({ id: String(id), name: name });
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (["environment", "env", "secrets", "token", "apiKey"].includes(key)) continue;
+      visit(child, depth + 1);
+    }
+  };
+  for (const root of roots) visit(root);
+  return [...new Map(candidates.map(item => [item.id, item])).values()];
+}
+
+async function botkeepRequest(env, path, options = {}) {
   let base;
   try {
     base = new URL(env.BOTKEEP_API_BASE_URL);
   } catch {
     return { ok: false, message: "BOTKEEP_API_BASE_URL is not a valid URL." };
   }
-  if (base.protocol !== "https:") {
-    return { ok: false, message: "Botkeep API base URL must use HTTPS." };
+  if (base.protocol !== "https:" || base.origin !== "https://api.botkeep.cloud") {
+    return { ok: false, message: "Botkeep API host must be https://api.botkeep.cloud." };
   }
 
-  const endpoint = new URL(route.path, base);
-  if (endpoint.origin !== base.origin) {
-    return { ok: false, message: "Configured endpoint must remain on the Botkeep API host." };
+  const endpoint = new URL(path, base);
+  if (endpoint.origin !== base.origin || !endpoint.pathname.startsWith("/api/v1/developer/")) {
+    return { ok: false, message: "Blocked an untrusted Botkeep API path." };
   }
 
-  const headerName = env.BOTKEEP_AUTH_HEADER_NAME || DEFAULT_AUTH_HEADER;
-  const authPrefix = env.BOTKEEP_AUTH_PREFIX ?? "Bearer ";
   const headers = {
     Accept: "application/json",
-    [headerName]: `${authPrefix}${env.BOTKEEP_API_KEY}`,
+    Authorization: "Bearer " + env.BOTKEEP_API_KEY,
   };
-  const init = { method, headers, signal: AbortSignal.timeout(12000) };
-
-  if (route.body !== undefined && method !== "GET") {
+  const init = { method: options.method || "GET", headers: headers, signal: AbortSignal.timeout(12000) };
+  if (options.idempotency) headers["Idempotency-Key"] = crypto.randomUUID();
+  if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(route.body);
+    init.body = JSON.stringify(options.body);
   }
 
   try {
     const response = await fetch(endpoint, init);
-    if (!response.ok) {
-      return { ok: false, message: `Botkeep returned HTTP ${response.status}.` };
-    }
     const raw = await response.text();
     let data;
-    try { data = JSON.parse(raw); } catch { data = raw; }
-    return { ok: true, data };
+    try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
+    if (!response.ok) {
+      const detail = typeof data?.detail === "string" ? data.detail : "";
+      return { ok: false, message: "Botkeep returned HTTP " + response.status + "." + (detail ? " " + detail.slice(0, 180) : "") };
+    }
+    return { ok: true, data: data };
   } catch (error) {
     return { ok: false, message: safeError(error) };
   }
