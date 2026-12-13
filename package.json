@@ -1,12 +1,13 @@
 {
   "name": "botkeep-manager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check src/index.js && node --check src/app.js && node --check src/botkeep/formatter.js"
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/app.js && node --check src/botkeep/formatter.js && npm test"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
