@@ -217,18 +217,40 @@ function formatStatus(data) {
   return lines.join("\n");
 }
 
+function prettyLogEntry(item) {
+  if (typeof item === "string") {
+    const text = item.trim();
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try { return prettyLogEntry(JSON.parse(text)); } catch { return "A structured log entry was recorded, but its details couldn't be read."; }
+    }
+    return clean(text, 230);
+  }
+  if (!item || typeof item !== "object") return clean(item, 230);
+  const timestamp = item.timestamp || item.time || item.createdAt;
+  const level = item.level || item.severity;
+  let message = item.message || item.msg || item.text || item.log;
+  if (message && typeof message === "object") message = prettyLogEntry(message);
+  if (typeof message === "string") {
+    const trimmed = message.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try { message = prettyLogEntry(JSON.parse(trimmed)); } catch { message = "A structured event was recorded."; }
+    }
+  }
+  const details = [timestamp ? clean(timestamp, 40) : null, level ? clean(String(level).toUpperCase(), 12) : null, message ? clean(message, 230) : null].filter(Boolean);
+  if (details.length) return details.join(" · ");
+  const safeFields = Object.entries(item).filter(([key]) => !hiddenKeys.has(keyName(key))).slice(0, 4);
+  if (!safeFields.length) return "A log entry was recorded.";
+  return safeFields.map(([key, value]) => label(key) + ": " + clean(typeof value === "object" ? "details available" : value, 70)).join(" · ");
+}
+
 function getLogLines(data) {
-  if (typeof data === "string") return data.split(/\r?\n/).filter(Boolean);
-  if (Array.isArray(data)) return data.map(item => {
-    if (typeof item === "string") return item;
-    if (item && typeof item === "object") return [item.timestamp || item.time, item.level, item.message || item.text || item.log].filter(Boolean).join(" — ");
-    return String(item);
-  }).filter(Boolean);
+  if (typeof data === "string") return data.split(/\r?\n/).filter(Boolean).map(prettyLogEntry);
+  if (Array.isArray(data)) return data.map(prettyLogEntry).filter(Boolean);
   if (data && typeof data === "object") {
     for (const key of ["logs", "lines", "items", "entries", "data", "results"]) {
       if (data[key] != null) { const lines = getLogLines(data[key]); if (lines.length) return lines; }
     }
-    if (data.message || data.text || data.log) return [String(data.message || data.text || data.log)];
+    if (data.message || data.text || data.log) return [prettyLogEntry(data)];
   }
   return [];
 }
