@@ -15,7 +15,7 @@ export default {
     }
 
     if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
-      return json({ ok: false, error: "Telegram configuration is incomplete" }, 500);
+      return json({ ok: false, error: "The manager's Telegram connection is not fully set up." }, 500);
     }
 
     const suppliedSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
@@ -27,7 +27,7 @@ export default {
     try {
       update = await request.json();
     } catch {
-      return json({ ok: false, error: "Invalid JSON" }, 400);
+      return json({ ok: false, error: "Telegram sent a message the manager couldn't read." }, 400);
     }
 
     try {
@@ -96,7 +96,7 @@ async function handleMessage(message, env) {
       await askConfirmation(env, chat, "start");
       break;
     default:
-      await sendMessage(env, chat, "Unknown command. Use /start to open the dashboard.");
+      await sendMessage(env, chat, "I don't recognize that command. Send /start to see what I can do.");
   }
 }
 
@@ -125,7 +125,7 @@ async function handleCallback(query, env) {
       return;
     }
     if (!titles[action]) {
-      await answerCallback(env, query.id, "Unknown action.");
+      await answerCallback(env, query.id, "I don't recognize that option. Please open the dashboard again.");
       return;
     }
     await answerCallback(env, query.id, "Loading…");
@@ -136,7 +136,7 @@ async function handleCallback(query, env) {
   if (data.startsWith("ask:")) {
     const action = data.slice(4);
     if (!["restart", "stop", "start", "pull"].includes(action)) {
-      await answerCallback(env, query.id, "Unknown action.");
+      await answerCallback(env, query.id, "I don't recognize that option. Please open the dashboard again.");
       return;
     }
     await answerCallback(env, query.id);
@@ -153,16 +153,16 @@ async function handleCallback(query, env) {
   if (data.startsWith("confirm:")) {
     const action = data.slice(8);
     if (!["restart", "stop", "start", "pull"].includes(action)) {
-      await answerCallback(env, query.id, "Unknown action.");
+      await answerCallback(env, query.id, "I don't recognize that option. Please open the dashboard again.");
       return;
     }
-    await answerCallback(env, query.id, "Sending request…");
+    await answerCallback(env, query.id, "Working on it…");
     const botkeepAction = action === "pull" ? "restart" : action;
     const result = await callBotkeep(env, botkeepAction);
     const label = action === "start" ? "Start" : action[0].toUpperCase() + action.slice(1);
     const output = result.ok
       ? action === "pull"
-        ? "Botkeep accepted the restart request. The latest GitHub commit will be pulled only if Pull on start is enabled for this workload in Botkeep's GitHub settings. Check /logs and /status after it restarts."
+        ? "Botkeep accepted the restart request. It will pull the newest GitHub code only if “Pull on start” is enabled in your Botkeep settings. After the restart, use /status to check the app."
         : `Botkeep accepted the ${label.toLowerCase()} request. Check /status to verify the actual runtime state.`
       : `${label} request failed: ${result.message}`;
     await editMessage(env, chat, message.message_id, output, dashboardKeyboard());
@@ -230,7 +230,7 @@ async function runGitHubUpdateCheck(env, chatId) {
   const repository = env.GITHUB_REPOSITORY || "justaskaspire/just.a.bot";
   const branch = env.GITHUB_BRANCH || "main";
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[A-Za-z0-9_.\/-]+$/.test(branch)) {
-    await sendMessage(env, chatId, "GitHub repository or branch configuration is invalid.");
+    await sendMessage(env, chatId, "The GitHub repository or branch setting doesn't look right. Please check the manager settings.");
     return;
   }
 
@@ -278,16 +278,16 @@ async function runGitHubUpdateCheck(env, chatId) {
           } else {
             wait = " Wait at least 60 seconds before retrying.";
           }
-          await sendMessage(env, chatId, "GitHub API rate limit reached." + wait);
+          await sendMessage(env, chatId, "GitHub is temporarily limiting update checks." + wait);
         } else {
-          await sendMessage(env, chatId, "GitHub denied the request (HTTP " + response.status + "): " +
+          await sendMessage(env, chatId, "GitHub wouldn't allow the update check. " +
             cleanDisplayText(body.message || "Check GITHUB_TOKEN permissions.", 250));
         }
         return;
       }
 
       if (!response.ok) {
-        await sendMessage(env, chatId, "GitHub check failed (HTTP " + response.status + ").");
+        await sendMessage(env, chatId, "I couldn't check GitHub just now. Please try again shortly.");
         return;
       }
 
@@ -299,7 +299,7 @@ async function runGitHubUpdateCheck(env, chatId) {
     }
     const commit = Array.isArray(commits) ? commits[0] : null;
     if (!commit?.sha || !commit.commit) {
-      await sendMessage(env, chatId, "No commit was returned for " + repository + " (" + branch + ").");
+      await sendMessage(env, chatId, "I couldn't find a recent commit for " + repository + " on the " + branch + " branch.");
       return;
     }
     const message = cleanDisplayText(commit.commit.message || "No commit message", 500);
@@ -314,16 +314,16 @@ async function runGitHubUpdateCheck(env, chatId) {
       "Branch: " + branch,
       "Latest commit: " + shortSha,
       "Author: " + author,
-      "Date: " + date,
+      "Date: " + humanDate(date),
       "",
       "Message: " + message,
       "",
       "Commit: " + link,
       "",
-      "Deployment state: not verified by this check. Use /deploy for the supported Botkeep deployment path.",
+      "This check only looks for new code. It does not confirm whether that code has been deployed. Use /deploy for the next steps.",
     ].join("\n"));
   } catch (error) {
-    await sendMessage(env, chatId, "GitHub check unavailable: " + safeError(error));
+    await sendMessage(env, chatId, "I couldn't reach GitHub to check for updates. Please try again shortly.");
   }
 }
 
@@ -333,7 +333,7 @@ async function deploymentGuidance(env) {
   return [
     "✦ Deploy just.a.bot",
     "",
-    "Botkeep's published GitHub workflow currently requires applying a repository revision from its GitHub tab. Its public documentation does not describe a supported Developer API endpoint for selecting a GitHub revision and deploying it.",
+    "To deploy an update, open your app in Botkeep and use its GitHub tab. Botkeep currently documents deployment through that dashboard, not through this Telegram manager.",
     "",
     "1. Open Botkeep and select just.a.bot.",
     "2. Open the GitHub tab.",
@@ -362,7 +362,7 @@ async function askConfirmation(env, chatId, action) {
 async function runReadAction(env, chatId, action, title, redact = false) {
   const result = await callBotkeep(env, action);
   if (!result.ok) {
-    await sendMessage(env, chatId, title + " unavailable: " + result.message);
+    await sendMessage(env, chatId, "I couldn't load " + title.toLowerCase() + ": " + result.message);
     return;
   }
 
@@ -384,43 +384,14 @@ async function runReadAction(env, chatId, action, title, redact = false) {
 
   let output = formatPlainLanguage(data, action);
   if (redact) output = redactSensitiveText(output);
-  if (!output) output = "No details were provided by Botkeep.";
+  if (!output) output = "Botkeep didn't send back any details.";
   await sendMessage(env, chatId, "✦ " + title + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT));
 }
 
-function formatBotkeepData(data, action) {
-  if (data == null || data === "") return "No details were provided by Botkeep.";
-  if (typeof data === "string") return cleanDisplayText(data, 3500);
-  if (action === "logs") {
-    const lines = findLogLines(data);
-    return lines.length ? lines.slice(-30).map(line => "│ " + cleanDisplayText(line, 240)).join("\n") : "No recent log entries were returned.";
-  }
-  const fields = [];
-  const hidden = /^(id|uuid|environment|env|secrets|token|api.?key|password|authorization|metadata|links|url)$/i;
-  const important = /^(status|state|name|workload|cpu|cpu.?usage|memory|ram|disk|storage|used|total|available|limit|usage|uptime|region|message|error|note)$/i;
-  const aliases = { status:"Status", state:"State", name:"Application", workload:"Application", cpu:"CPU", memory:"Memory", ram:"Memory", disk:"Disk", storage:"Storage", uptime:"Uptime", region:"Region", message:"Details", error:"Error", note:"Note" };
-  function label(key) { const k=String(key).replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim(); return aliases[k.replace(/\s/g,"").toLowerCase()] || k.replace(/\b\w/g,ch=>ch.toUpperCase()); }
-  function scalar(v) {
-    if (v == null || v === "") return "—";
-    if (typeof v === "boolean") return v ? "Yes" : "No";
-    if (typeof v === "number") return Number.isFinite(v) ? String(v) : "—";
-    if (typeof v === "string") return cleanDisplayText(v,180);
-    if (Array.isArray(v)) return !v.length ? "None" : v.every(x=>["string","number","boolean"].includes(typeof x)) ? v.slice(0,6).join(", ") : v.length+" entries";
-    return null;
-  }
-  function walk(obj,depth=0) {
-    if (!obj || typeof obj!=="object" || depth>3 || fields.length>=14) return;
-    if (Array.isArray(obj)) { for (const item of obj.slice(0,6)) walk(item,depth+1); return; }
-    const entries=Object.entries(obj).filter(([key])=>!hidden.test(key));
-    entries.sort((a,b)=>Number(important.test(b[0]))-Number(important.test(a[0])));
-    for (const [key,value] of entries) { if(fields.length>=14) break; const text=scalar(value); if(text!==null) fields.push({key:label(key),value:text}); else walk(value,depth+1); }
-  }
-  walk(data);
-  const unique=[...new Map(fields.map(x=>[x.key+":"+x.value,x])).values()];
-  if (!unique.length) return "Botkeep responded, but no readable details were available.";
-  const status=unique.find(x=>/^(status|state)$/i.test(x.key));
-  const heading=status ? ((/^(running|online|active|ready|healthy)$/i.test(status.value)?"🟢":/^(stopped|offline|inactive|failed|error)$/i.test(status.value)?"🔴":"🟡")+" "+status.key+": "+status.value) : "";
-  return [heading,...unique.filter(x=>x!==status).map(x=>"• "+x.key+": "+x.value)].filter(Boolean).join("\n");
+function humanDate(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return cleanDisplayText(value, 80);
+  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC", timeZoneName: "short" }).format(date);
 }
 
 function cleanDisplayText(value,maxLength=180) {
@@ -448,11 +419,11 @@ function collectMatchingFields(value, pattern, prefix = "", found = [], depth = 
 
 async function callBotkeep(env, action) {
   if (!env.BOTKEEP_API_BASE_URL || !env.BOTKEEP_API_KEY) {
-    return { ok: false, message: "Botkeep API base URL or API key is not configured." };
+    return { ok: false, message: "The manager isn't connected to Botkeep yet. Its connection settings are missing." };
   }
 
   const allowedActions = ["status", "logs", "storage", "resources", "restart", "stop", "start"];
-  if (!allowedActions.includes(action)) return { ok: false, message: "Unsupported Botkeep action." };
+  if (!allowedActions.includes(action)) return { ok: false, message: "The manager doesn't support that action." };
 
   const list = await botkeepRequest(env, "/api/v1/developer/workloads?limit=100");
   if (!list.ok) return list;
@@ -510,15 +481,15 @@ async function botkeepRequest(env, path, options = {}) {
   try {
     base = new URL(env.BOTKEEP_API_BASE_URL);
   } catch {
-    return { ok: false, message: "BOTKEEP_API_BASE_URL is not a valid URL." };
+    return { ok: false, message: "The manager's Botkeep connection address is not valid." };
   }
   if (base.protocol !== "https:" || base.origin !== "https://api.botkeep.cloud") {
-    return { ok: false, message: "Botkeep API host must be https://api.botkeep.cloud." };
+    return { ok: false, message: "The manager's Botkeep connection address is incorrect. Please check its settings." };
   }
 
   const endpoint = new URL(path, base);
   if (endpoint.origin !== base.origin || !endpoint.pathname.startsWith("/api/v1/developer/")) {
-    return { ok: false, message: "Blocked an untrusted Botkeep API path." };
+    return { ok: false, message: "The manager stopped an unsafe connection request." };
   }
 
   const headers = {
@@ -539,7 +510,7 @@ async function botkeepRequest(env, path, options = {}) {
     try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
     if (!response.ok) {
       const detail = typeof data?.detail === "string" ? data.detail : "";
-      return { ok: false, message: "Botkeep returned HTTP " + response.status + "." + (detail ? " " + detail.slice(0, 180) : "") };
+      return { ok: false, message: "Botkeep couldn't complete that request." + (detail ? " " + cleanDisplayText(detail, 160) : "") };
     }
     return { ok: true, data: data };
   } catch (error) {
