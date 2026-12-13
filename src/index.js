@@ -1,5 +1,4 @@
 const MAX_TELEGRAM_TEXT = 3800;
-const DEFAULT_AUTH_HEADER = "Authorization";
 
 export default {
   async fetch(request, env) {
@@ -162,22 +161,22 @@ function isAllowed(message, env, callbackUserId) {
 
 function dashboardText() {
   return [
-    "BOTKEEP MANAGER",
+    "✦ BOTKEEP  /  MANAGER",
+    "━━━━━━━━━━━━━━━━━━",
+    "App  ·  just.a.bot",
     "",
-    "Target: just.a.bot",
+    "MONITOR",
+    "/status     Application status",
+    "/logs        Recent console output",
+    "/storage   Disk information",
+    "/resources CPU & memory",
     "",
-    "Read:",
-    "/status — application status",
-    "/logs — recent console logs",
-    "/storage — storage information",
-    "/resources — CPU and RAM",
+    "CONTROL",
+    "/restart   Restart application",
+    "/stop        Stop application",
+    "/startbot Start application",
     "",
-    "Control:",
-    "/restart — restart application",
-    "/stop — stop application",
-    "/startbot — start application",
-    "",
-    "Only the configured private Telegram chat/user is authorised.",
+    "Private access only  ·  Owner protected",
   ].join("\n");
 }
 
@@ -242,40 +241,43 @@ async function runReadAction(env, chatId, action, title, redact = false) {
 
 function formatBotkeepData(data, action) {
   if (data == null || data === "") return "No details were provided by Botkeep.";
-  if (typeof data === "string") return data.trim();
+  if (typeof data === "string") return cleanDisplayText(data, 3500);
   if (action === "logs") {
     const lines = findLogLines(data);
-    if (lines.length) return lines.slice(-35).map(line => "• " + line).join("\n");
+    return lines.length ? lines.slice(-30).map(line => "│ " + cleanDisplayText(line, 240)).join("\n") : "No recent log entries were returned.";
   }
-  const rows = [];
-  const hidden = /^(environment|env|secrets|token|api.?key|password|authorization)$/i;
-  const preferred = /^(status|state|name|workload|runtime|uptime|cpu|memory|ram|disk|storage|used|total|available|limit|usage|created.?at|updated.?at|region|message|error)$/i;
-  function label(key) {
-    return String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  const fields = [];
+  const hidden = /^(id|uuid|environment|env|secrets|token|api.?key|password|authorization|metadata|links|url)$/i;
+  const important = /^(status|state|name|workload|cpu|cpu.?usage|memory|ram|disk|storage|used|total|available|limit|usage|uptime|region|message|error|note)$/i;
+  const aliases = { status:"Status", state:"State", name:"Application", workload:"Application", cpu:"CPU", memory:"Memory", ram:"Memory", disk:"Disk", storage:"Storage", uptime:"Uptime", region:"Region", message:"Details", error:"Error", note:"Note" };
+  function label(key) { const k=String(key).replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").trim(); return aliases[k.replace(/\s/g,"").toLowerCase()] || k.replace(/\b\w/g,ch=>ch.toUpperCase()); }
+  function scalar(v) {
+    if (v == null || v === "") return "—";
+    if (typeof v === "boolean") return v ? "Yes" : "No";
+    if (typeof v === "number") return Number.isFinite(v) ? String(v) : "—";
+    if (typeof v === "string") return cleanDisplayText(v,180);
+    if (Array.isArray(v)) return !v.length ? "None" : v.every(x=>["string","number","boolean"].includes(typeof x)) ? v.slice(0,6).join(", ") : v.length+" entries";
+    return null;
   }
-  function render(value, key) {
-    if (value == null || value === "") return "—";
-    if (typeof value === "boolean") return value ? "Yes" : "No";
-    if (["string", "number"].includes(typeof value)) return String(value).length > 220 ? String(value).slice(0, 217) + "…" : String(value);
-    if (Array.isArray(value)) return value.length ? (value.every(v => ["string", "number", "boolean"].includes(typeof v)) ? value.slice(0, 8).join(", ") : value.length + " items") : "None";
-    return "";
-  }
-  function walk(value, depth = 0) {
-    if (!value || typeof value !== "object" || depth > 3 || rows.length >= 22) return;
-    if (Array.isArray(value)) { for (const item of value.slice(0, 8)) walk(item, depth + 1); return; }
-    const entries = Object.entries(value).filter(([key]) => !hidden.test(key));
-    entries.sort((a,b) => Number(preferred.test(b[0])) - Number(preferred.test(a[0])));
-    for (const [key, child] of entries) {
-      if (rows.length >= 22) break;
-      const text = render(child, key);
-      if (text) rows.push("• " + label(key) + ": " + text);
-      else walk(child, depth + 1);
-    }
+  function walk(obj,depth=0) {
+    if (!obj || typeof obj!=="object" || depth>3 || fields.length>=14) return;
+    if (Array.isArray(obj)) { for (const item of obj.slice(0,6)) walk(item,depth+1); return; }
+    const entries=Object.entries(obj).filter(([key])=>!hidden.test(key));
+    entries.sort((a,b)=>Number(important.test(b[0]))-Number(important.test(a[0])));
+    for (const [key,value] of entries) { if(fields.length>=14) break; const text=scalar(value); if(text!==null) fields.push({key:label(key),value:text}); else walk(value,depth+1); }
   }
   walk(data);
-  return rows.length ? rows.join("\n") : "Botkeep responded, but no readable details were available.";
+  const unique=[...new Map(fields.map(x=>[x.key+":"+x.value,x])).values()];
+  if (!unique.length) return "Botkeep responded, but no readable details were available.";
+  const status=unique.find(x=>/^(status|state)$/i.test(x.key));
+  const heading=status ? ((/^(running|online|active|ready|healthy)$/i.test(status.value)?"🟢":/^(stopped|offline|inactive|failed|error)$/i.test(status.value)?"🔴":"🟡")+" "+status.key+": "+status.value) : "";
+  return [heading,...unique.filter(x=>x!==status).map(x=>"• "+x.key+": "+x.value)].filter(Boolean).join("\n");
 }
 
+function cleanDisplayText(value,maxLength=180) {
+  const text=String(value).replace(/[\u0000-\u001F\u007F]/g," ").replace(/\s+/g," ").trim();
+  return text.length>maxLength ? text.slice(0,maxLength-1)+"…" : text;
+}
 function findLogLines(data) {
   if (typeof data === "string") return data.split(/\r?\n/).filter(Boolean);
   if (Array.isArray(data)) return data.map(item => typeof item === "string" ? item : item && typeof item === "object" ? [item.timestamp || item.time, item.level, item.message || item.text || item.log].filter(Boolean).join(" · ") : String(item)).filter(Boolean);
