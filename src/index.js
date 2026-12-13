@@ -105,6 +105,18 @@ async function handleCallback(query, env) {
     return;
   }
 
+  if (data.startsWith("read:")) {
+    const action = data.slice(5);
+    const titles = { logs: "Recent console logs", storage: "Storage", resources: "Resource usage", status: "Application status" };
+    if (!titles[action]) {
+      await answerCallback(env, query.id, "Unknown action.");
+      return;
+    }
+    await answerCallback(env, query.id, "Loading…");
+    await runReadAction(env, chat, action, titles[action], action === "logs");
+    return;
+  }
+
   if (data.startsWith("ask:")) {
     const action = data.slice(4);
     if (!["restart", "stop", "start"].includes(action)) {
@@ -174,11 +186,11 @@ function dashboardKeyboard() {
     inline_keyboard: [
       [
         { text: "📊 Status", callback_data: "refresh" },
-        { text: "📜 Logs", callback_data: "ask:logs" },
+        { text: "📜 Logs", callback_data: "read:logs" },
       ],
       [
-        { text: "💾 Storage", callback_data: "ask:storage" },
-        { text: "⚙️ Resources", callback_data: "ask:resources" },
+        { text: "💾 Storage", callback_data: "read:storage" },
+        { text: "⚙️ Resources", callback_data: "read:resources" },
       ],
       [
         { text: "🔄 Restart", callback_data: "ask:restart" },
