@@ -65,16 +65,16 @@ async function handleMessage(message, env) {
       await sendMessage(env, chat, dashboardText(), dashboardKeyboard());
       break;
     case "/status":
-      await runReadAction(env, chat, "status", "Application status");
+      await runReadAction(env, chat, "status", "App status");
       break;
     case "/logs":
-      await runReadAction(env, chat, "logs", "Recent console logs", true);
+      await runReadAction(env, chat, "logs", "Recent app activity", true);
       break;
     case "/storage":
-      await runReadAction(env, chat, "storage", "Storage");
+      await runReadAction(env, chat, "storage", "Disk space");
       break;
     case "/resources":
-      await runReadAction(env, chat, "resources", "Resource usage");
+      await runReadAction(env, chat, "resources", "Processor and memory");
       break;
     case "/github":
     case "/update":
@@ -112,13 +112,13 @@ async function handleCallback(query, env) {
 
   if (data === "refresh") {
     await answerCallback(env, query.id, "Refreshing…");
-    await runReadAction(env, chat, "status", "Application status");
+    await runReadAction(env, chat, "status", "App status");
     return;
   }
 
   if (data.startsWith("read:")) {
     const action = data.slice(5);
-    const titles = { logs: "Recent console logs", storage: "Storage", resources: "Resource usage", status: "Application status" };
+    const titles = { logs: "Recent app activity", storage: "Disk space", resources: "Processor and memory", status: "App status" };
     if (action === "github") {
       await answerCallback(env, query.id, "Checking GitHub…");
       await runGitHubUpdateCheck(env, chat);
@@ -186,13 +186,13 @@ function dashboardText() {
     "App  ·  just.a.bot",
     "",
     "MONITOR",
-    "/status     Application status",
-    "/logs        Recent console output",
-    "/storage   Disk information",
-    "/resources CPU & memory",
+    "/status     Check app status and warnings",
+    "/logs        Recent app activity",
+    "/storage   Available disk space",
+    "/resources Processor and memory use",
     "/github     Latest GitHub commit",
     "/update    Check for updates",
-    "/pull       Pull latest GitHub commit (requires pull-on-start)",
+    "/pull       Get the latest GitHub code and restart",
     "/deploy    Deployment instructions",
     "",
     "CONTROL",
@@ -270,9 +270,9 @@ async function runGitHubUpdateCheck(env, chatId) {
 
         if (isRateLimited) {
           let wait = "";
-          if (retryAfter && /^\\d+$/.test(retryAfter)) {
+          if (retryAfter && /^\d+$/.test(retryAfter)) {
             wait = " Retry after about " + retryAfter + " seconds.";
-          } else if (remaining === "0" && reset && /^\\d+$/.test(reset)) {
+          } else if (remaining === "0" && reset && /^\d+$/.test(reset)) {
             const seconds = Math.max(0, Number(reset) - Math.floor(Date.now() / 1000));
             wait = " Try again in about " + seconds + " seconds (UTC reset time available from GitHub).";
           } else {
@@ -280,8 +280,8 @@ async function runGitHubUpdateCheck(env, chatId) {
           }
           await sendMessage(env, chatId, "GitHub is temporarily limiting update checks." + wait);
         } else {
-          await sendMessage(env, chatId, "GitHub wouldn't allow the update check. " +
-            cleanDisplayText(body.message || "Check GITHUB_TOKEN permissions.", 250));
+          await sendMessage(env, chatId, "GitHub wouldn't let me check for updates. " +
+            cleanDisplayText(body.message || "Please check that GitHub access is configured.", 250));
         }
         return;
       }
@@ -320,7 +320,7 @@ async function runGitHubUpdateCheck(env, chatId) {
       "",
       "Commit: " + link,
       "",
-      "This check only looks for new code. It does not confirm whether that code has been deployed. Use /deploy for the next steps.",
+      "This only checks whether new code is available. It doesn't confirm that the code has been installed. Use /deploy for the next steps.",
     ].join("\n"));
   } catch (error) {
     await sendMessage(env, chatId, "I couldn't reach GitHub to check for updates. Please try again shortly.");
