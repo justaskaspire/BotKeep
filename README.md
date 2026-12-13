@@ -1,77 +1,54 @@
-# Botkeep Manager
+# BotKeep Manager
 
-A private Telegram control bot for one Botkeep application: `just.a.bot`.
+Private Telegram dashboard for the Botkeep workload `just.a.bot`, running on Cloudflare Workers.
 
-Runtime: JavaScript on Cloudflare Workers. Telegram updates arrive through a webhook; no always-on server or polling loop is required.
+## Commands
 
-## Current status
+- `/start` — open the dashboard
+- `/status` — workload status
+- `/logs` — recent logs
+- `/storage` — storage details, when provided by the API
+- `/resources` — CPU and memory details, when provided by the API
+- `/restart`, `/stop`, `/startbot` — control the workload (confirmation required)
 
-This is the initial secure scaffold. Botkeep's privacy policy confirms that personal Developer API keys can read or modify authorised customer resources and can be restricted to selected server/project access. Public Botkeep documentation does not currently publish the Developer API base URL, authentication format, endpoint paths or request schemas.
+The bot only responds in the configured private Telegram chat and optionally checks the Telegram user ID. It does not store chat history.
 
-**Do not guess the API endpoints.** Until the API contract is confirmed, Botkeep commands return a clear "endpoint is not configured" message. The route map is deliberately configurable.
+## Cloudflare configuration
 
-## Features
-
-- Private Telegram webhook protected by Telegram's webhook-secret header.
-- Allowlist by private chat ID, with optional Telegram user ID.
-- Commands: `/status`, `/logs`, `/storage`, `/resources`, `/restart`, `/stop`, `/startbot`.
-- Restart, stop and start require an inline confirmation.
-- Credentials are read from Worker secrets, never source files.
-- HTTPS-only Botkeep API requests and same-origin endpoint validation.
-- No chat history or Botkeep responses are stored.
-
-## Required settings
-
-Worker secrets (set with `wrangler secret put NAME`):
+Required Worker secrets:
 
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
 - `BOTKEEP_API_KEY`
 
-Worker variables:
+Required Worker variables:
 
-- `ALLOWED_TELEGRAM_CHAT_ID` — your private Telegram chat ID.
-- `ALLOWED_TELEGRAM_USER_ID` — optional extra restriction to your Telegram user ID.
-- `BOTKEEP_API_BASE_URL` — exact HTTPS API origin supplied by Botkeep.
-- `BOTKEEP_AUTH_HEADER_NAME` — exact auth header (default `Authorization`).
-- `BOTKEEP_AUTH_PREFIX` — exact auth prefix (default `Bearer `; may be empty if the API requires the raw key).
-- `BOTKEEP_ROUTES_JSON` — verified route map.
+- `ALLOWED_TELEGRAM_CHAT_ID`
+- `ALLOWED_TELEGRAM_USER_ID`
+- `BOTKEEP_API_BASE_URL` — currently `https://api.botkeep.cloud`
 
-## Route map
+The API key and Telegram credentials must remain secrets. Never put them in source files or commit them.
 
-Add routes only after checking Botkeep's actual API documentation or receiving its exact contract from Botkeep support. The paths below are placeholders, not real Botkeep endpoints:
+## Deploy
 
-```json
-{
-  "status": { "method": "GET", "path": "/VERIFIED_STATUS_PATH" },
-  "logs": { "method": "GET", "path": "/VERIFIED_LOGS_PATH" },
-  "storage": { "method": "GET", "path": "/VERIFIED_STORAGE_PATH" },
-  "resources": { "method": "GET", "path": "/VERIFIED_RESOURCES_PATH" },
-  "restart": { "method": "POST", "path": "/VERIFIED_RESTART_PATH" },
-  "stop": { "method": "POST", "path": "/VERIFIED_STOP_PATH" },
-  "start": { "method": "POST", "path": "/VERIFIED_START_PATH" }
-}
+```sh
+npm install
+npm run check
+npx wrangler login
+npm run deploy
 ```
 
-If an endpoint requires a server/project identifier or body, use the verified `path` or `body` field and the identifier for `just.a.bot` only. Do not configure account-wide or unrelated-resource routes.
+After deployment, register the Telegram webhook at:
 
-## Deploy to Cloudflare
+`https://<worker-subdomain>.workers.dev/telegram/webhook`
 
-1. Install Node.js/npm, clone this repository and run `npm install`.
-2. Run `npm run check`, then `npx wrangler login`.
-3. Add secrets with `npx wrangler secret put TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and `BOTKEEP_API_KEY`.
-4. Set the non-secret variables in `wrangler.toml` or the Cloudflare Worker dashboard.
-5. Deploy using `npm run deploy`.
-6. Register the Telegram webhook at `https://YOUR-WORKER.workers.dev/telegram/webhook`, passing the same webhook secret as Telegram's `secret_token`.
-7. Send `/start` to your Telegram bot.
-
-Webhook registration uses Telegram's `setWebhook` method. Prefer an HTTPS POST with URL-encoded form data rather than putting the bot token in shell history.
+Use Telegram's `setWebhook` method and set its `secret_token` to the same value as `TELEGRAM_WEBHOOK_SECRET`.
 
 ## Local development
 
-Copy `.dev.vars.example` to `.dev.vars`, add test credentials locally, then run:
+Copy `.dev.vars.example` to `.dev.vars`, fill in test credentials, then run:
 
-```bash
+```sh
 npm install
 npm run check
 npm run dev
@@ -79,17 +56,8 @@ npm run dev
 
 Never commit `.dev.vars`.
 
-## Security
+## Notes
 
-- Restrict the Botkeep Developer API key to read/write access for only `just.a.bot` if Botkeep supports server/project scoping.
-- Configure read-only routes first; add write routes only after verifying their exact semantics.
-- Logs are redacted for common credential patterns, but redaction is best-effort. Do not expose logs to other users.
-- A successful API acknowledgement is not proof the application is ready; check its observed status afterwards.
-
-## References
-
-- [Botkeep documentation](https://botkeep.cloud/docs)
-- [Botkeep hosting documentation](https://botkeep.cloud/docs/hosting)
-- [Botkeep privacy policy and Developer API key permissions](https://botkeep.cloud/privacy)
-- [Cloudflare Workers](https://developers.cloudflare.com/workers/)
-- [Telegram Bot API](https://core.telegram.org/bots/api)
+- Botkeep requests are restricted to the official HTTPS API origin.
+- Storage and live CPU/RAM usage are shown only when the API returns those fields. Missing metrics are reported honestly.
+- A successful start/stop/restart response is an acknowledgement, not proof the workload reached its target state; check `/status`.
