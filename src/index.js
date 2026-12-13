@@ -74,6 +74,13 @@ async function handleMessage(message, env) {
     case "/resources":
       await runReadAction(env, chat, "resources", "Resource usage");
       break;
+    case "/github":
+    case "/update":
+      await runGitHubUpdateCheck(env, chat);
+      break;
+    case "/deploy":
+      await sendMessage(env, chat, await deploymentGuidance(env));
+      break;
     case "/restart":
       await askConfirmation(env, chat, "restart");
       break;
@@ -107,6 +114,11 @@ async function handleCallback(query, env) {
   if (data.startsWith("read:")) {
     const action = data.slice(5);
     const titles = { logs: "Recent console logs", storage: "Storage", resources: "Resource usage", status: "Application status" };
+    if (action === "github") {
+      await answerCallback(env, query.id, "Checking GitHub…");
+      await runGitHubUpdateCheck(env, chat);
+      return;
+    }
     if (!titles[action]) {
       await answerCallback(env, query.id, "Unknown action.");
       return;
@@ -170,6 +182,9 @@ function dashboardText() {
     "/logs        Recent console output",
     "/storage   Disk information",
     "/resources CPU & memory",
+    "/github     Latest GitHub commit",
+    "/update    Check for updates",
+    "/deploy    Deployment instructions",
     "",
     "CONTROL",
     "/restart   Restart application",
@@ -191,6 +206,7 @@ function dashboardKeyboard() {
         { text: "💾 Storage", callback_data: "read:storage" },
         { text: "⚙️ Resources", callback_data: "read:resources" },
       ],
+      [{ text: "🐙 GitHub update", callback_data: "read:github" }],
       [
         { text: "🔄 Restart", callback_data: "ask:restart" },
         { text: "⏹ Stop", callback_data: "ask:stop" },
@@ -198,6 +214,84 @@ function dashboardKeyboard() {
       [{ text: "▶️ Start", callback_data: "ask:start" }],
     ],
   };
+}
+
+async function runGitHubUpdateCheck(env, chatId) {
+  const repository = env.GITHUB_REPOSITORY || "justaskaspire/just.a.bot";
+  const branch = env.GITHUB_BRANCH || "main";
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[A-Za-z0-9_.\/-]+$/.test(branch)) {
+    await sendMessage(env, chatId, "GitHub repository or branch configuration is invalid.");
+    return;
+  }
+
+  try {
+    const endpoint = new URL("https://api.github.com/repos/" + repository + "/commits");
+    endpoint.searchParams.set("sha", branch);
+    endpoint.searchParams.set("per_page", "1");
+    const response = await fetch(endpoint, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "BotKeep-Manager",
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.status === 403 || response.status === 429) {
+      await sendMessage(env, chatId, "GitHub rate limit reached. Please try again later.");
+      return;
+    }
+    if (!response.ok) {
+      await sendMessage(env, chatId, "GitHub check failed (HTTP " + response.status + ").");
+      return;
+    }
+    const commits = await response.json();
+    const commit = Array.isArray(commits) ? commits[0] : null;
+    if (!commit?.sha || !commit.commit) {
+      await sendMessage(env, chatId, "No commit was returned for " + repository + " (" + branch + ").");
+      return;
+    }
+    const message = cleanDisplayText(commit.commit.message || "No commit message", 500);
+    const author = cleanDisplayText(commit.commit.author?.name || commit.author?.login || "Unknown", 100);
+    const date = cleanDisplayText(commit.commit.author?.date || "Unknown", 80);
+    const shortSha = commit.sha.slice(0, 12);
+    const link = commit.html_url || "https://github.com/" + repository + "/commits/" + encodeURIComponent(branch);
+    await sendMessage(env, chatId, [
+      "✦ GitHub update check",
+      "",
+      "Repository: " + repository,
+      "Branch: " + branch,
+      "Latest commit: " + shortSha,
+      "Author: " + author,
+      "Date: " + date,
+      "",
+      "Message: " + message,
+      "",
+      "Commit: " + link,
+      "",
+      "Deployment state: not verified by this check. Use /deploy for the supported Botkeep deployment path.",
+    ].join("\n"));
+  } catch (error) {
+    await sendMessage(env, chatId, "GitHub check unavailable: " + safeError(error));
+  }
+}
+
+async function deploymentGuidance(env) {
+  const repository = env.GITHUB_REPOSITORY || "justaskaspire/just.a.bot";
+  const branch = env.GITHUB_BRANCH || "main";
+  return [
+    "✦ Deploy just.a.bot",
+    "",
+    "Botkeep's published GitHub workflow currently requires applying a repository revision from its GitHub tab. Its public documentation does not describe a supported Developer API endpoint for selecting a GitHub revision and deploying it.",
+    "",
+    "1. Open Botkeep and select just.a.bot.",
+    "2. Open the GitHub tab.",
+    "3. Select " + repository + " and branch " + branch + ".",
+    "4. Preview the revision and review changed files.",
+    "5. Apply the update and choose whether to restart.",
+    "6. Check /status and /logs here after deployment.",
+    "",
+    "No deployment has been triggered by this command."
+  ].join("\n");
 }
 
 async function askConfirmation(env, chatId, action) {
