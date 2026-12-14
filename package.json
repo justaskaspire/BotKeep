@@ -12,7 +12,5 @@
   "devDependencies": {
     "wrangler": "^4.0.0"
   },
-  "dependencies": {
-    "edgeport": "1.1.0"
-  }
+  "dependencies": {}
 }
