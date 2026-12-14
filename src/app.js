@@ -71,6 +71,10 @@ async function handleMessage(message, env) {
     case "/sftp":
       await runSftpDiagnostic(env, chat);
       break;
+    case "/temp":
+    case "/storage":
+      await runTempInspection(env, chat);
+      break;
     case "/pull":
       await askConfirmation(env, chat, "pull");
       break;
@@ -101,6 +105,12 @@ async function handleCallback(query, env) {
   if (data === "sftp:test") {
     await answerCallback(env, query.id, "Checking SFTP connection…");
     await runSftpDiagnostic(env, chat);
+    return;
+  }
+
+  if (data === "temp:inspect") {
+    await answerCallback(env, query.id, "Inspecting temporary storage…");
+    await runTempInspection(env, chat);
     return;
   }
 
@@ -169,6 +179,7 @@ function dashboardKeyboard() {
       [{ text: "🔄 Refresh", callback_data: "refresh" }, { text: "📜 Logs", callback_data: "read:logs" }],
       [{ text: "⬇️ Pull latest commit", callback_data: "ask:pull" }],
       [{ text: "🔐 Test SFTP connection", callback_data: "sftp:test" }],
+      [{ text: "📦 Inspect temp storage", callback_data: "temp:inspect" }],
       [
         { text: "▶️ Start", callback_data: "ask:start" },
         { text: "⏹ Stop", callback_data: "ask:stop" },
@@ -266,6 +277,172 @@ async function runSftpDiagnostic(env, chatId) {
       }
     }
   }
+}
+
+
+async function runTempInspection(env, chatId) {
+  if (!env.SFTP_USERNAME || !env.SFTP_PASSWORD) {
+    await sendMessage(env, chatId, "SFTP isn't configured. Add SFTP_USERNAME and SFTP_PASSWORD as Cloudflare Worker secrets.", dashboardKeyboard());
+    return;
+  }
+
+  let sftp;
+  try {
+    const { connect } = await import("edgeport/sftp");
+    sftp = await connect({
+      hostname: env.SFTP_HOST || "node18.botkeep.cloud",
+      port: Number(env.SFTP_PORT || 2039),
+      username: env.SFTP_USERNAME,
+      password: env.SFTP_PASSWORD,
+      timeoutMs: 10000,
+    });
+
+    // The account's starting directory was verified as /. Resolve /temp and
+    // require the canonical path to remain exactly /temp before inspecting it.
+    const tempRoot = await sftp.realpath("/temp");
+    if (tempRoot !== "/temp") {
+      throw new Error("The temporary folder did not resolve to the expected /temp path.");
+    }
+    const rootAttrs = await sftp.stat(tempRoot);
+    if (!rootAttrs.isDirectory) {
+      throw new Error("/temp exists but is not a directory.");
+    }
+
+    const report = {
+      files: 0,
+      directories: 0,
+      bytes: 0,
+      symlinks: 0,
+      unclassified: 0,
+      errors: 0,
+      visited: 0,
+      truncated: false,
+      largest: [],
+    };
+    const MAX_ENTRIES = 600;
+    const MAX_DEPTH = 6;
+
+    async function walk(directory, relative, depth) {
+      if (depth > MAX_DEPTH || report.visited >= MAX_ENTRIES) {
+        report.truncated = true;
+        return;
+      }
+      let entries;
+      try {
+        entries = await sftp.list(directory);
+      } catch {
+        report.errors += 1;
+        return;
+      }
+
+      for (const entry of entries) {
+        if (entry.filename === "." || entry.filename === "..") continue;
+        if (report.visited >= MAX_ENTRIES) {
+          report.truncated = true;
+          return;
+        }
+        // SFTP names are single path components. Reject anything suspicious
+        // rather than allowing it to alter the path being inspected.
+        const name = String(entry.filename || "");
+        if (!name || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+          report.unclassified += 1;
+          continue;
+        }
+        report.visited += 1;
+        const path = directory === "/" ? "/" + name : directory + "/" + name;
+        const relPath = relative ? relative + "/" + name : name;
+        const attrs = entry.attrs || {};
+        const mode = Number(attrs.permissions);
+        if (!Number.isFinite(mode)) {
+          report.unclassified += 1;
+          continue;
+        }
+        const kind = mode & 0o170000;
+        if (kind === 0o120000) {
+          // Never follow symlinks during inspection.
+          report.symlinks += 1;
+          continue;
+        }
+        if (kind === 0o040000 && attrs.isDirectory) {
+          report.directories += 1;
+          if (depth >= MAX_DEPTH) {
+            report.truncated = true;
+            continue;
+          }
+          await walk(path, relPath, depth + 1);
+          continue;
+        }
+        if (kind === 0o100000) {
+          const size = Number(attrs.size);
+          if (!Number.isFinite(size) || size < 0) {
+            report.unclassified += 1;
+            continue;
+          }
+          report.files += 1;
+          report.bytes += size;
+          report.largest.push({ path: relPath, size });
+          report.largest.sort((a, b) => b.size - a.size);
+          if (report.largest.length > 8) report.largest.length = 8;
+          continue;
+        }
+        // Unknown file types (or incomplete SFTP attributes) are not opened.
+        report.unclassified += 1;
+      }
+    }
+
+    await walk(tempRoot, "", 0);
+    const largestLines = report.largest.length
+      ? report.largest.map((item) => "• " + cleanDisplayText(item.path, 120) + " — " + formatStorageBytes(item.size)).join("\n")
+      : "No regular files found.";
+    const notes = [];
+    if (report.symlinks) notes.push("Skipped symbolic links: " + report.symlinks);
+    if (report.unclassified) notes.push("Skipped entries with unknown file type/attributes: " + report.unclassified);
+    if (report.errors) notes.push("Folders that could not be read: " + report.errors);
+    if (report.truncated) notes.push("Inspection limit reached; this is a partial total.");
+    const output = [
+      "📦 TEMPORARY STORAGE INSPECTION",
+      "",
+      "Folder: /temp",
+      "Regular files: " + report.files,
+      "Subfolders: " + report.directories,
+      "Total size: " + formatStorageBytes(report.bytes),
+      "",
+      "Largest files:",
+      largestLines,
+      "",
+      notes.length ? notes.join("\n") : "Inspection completed without skipped entries.",
+      "",
+      "🔒 Read-only inspection. No files were changed or deleted.",
+    ].join("\n");
+    await sendMessage(env, chatId, output, dashboardKeyboard());
+  } catch (error) {
+    console.error("Temporary storage inspection failed:", safeError(error));
+    await sendMessage(
+      env,
+      chatId,
+      "❌ I couldn't safely inspect /temp. No files were changed. Check the SFTP connection and folder permissions.",
+      dashboardKeyboard(),
+    );
+  } finally {
+    if (sftp) {
+      try { await sftp.close(); } catch (error) {
+        console.error("Could not close SFTP session:", safeError(error));
+      }
+    }
+  }
+}
+
+function formatStorageBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "Unknown";
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = units[0];
+  for (let i = 1; i < units.length && value >= 1024; i++) {
+    value /= 1024;
+    unit = units[i];
+  }
+  return value.toFixed(2) + " " + unit;
 }
 
 async function recordActivity(env, action, result) {
