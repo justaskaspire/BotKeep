@@ -380,6 +380,14 @@ function redactSensitiveText(value) {
     .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TELEGRAM_TOKEN]");
 }
 
+function cleanDisplayText(value, limit = 220) {
+  return redactSensitiveText(String(value))
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, limit);
+}
+
 function safeError(error) {
   return error instanceof Error ? error.message.slice(0, 200) : "Unknown error";
 }
