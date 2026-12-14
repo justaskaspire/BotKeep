@@ -301,7 +301,7 @@ function formatBytes(bytes) {
 function formatMegabytes(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) return null;
-  if (number >= 1000) return (number / 1000).toFixed(2).replace(/\.?0+$/, "") + " GB";
+  if (number >= 1000) return (number / 1000).toFixed(1).replace(/\.0$/, "") + " GB";
   return number.toFixed(1).replace(/\.0$/, "") + " MB";
 }
 
