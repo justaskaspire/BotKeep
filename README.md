@@ -9,6 +9,7 @@ BotKeep Manager is a private Telegram dashboard for checking and controlling one
 - `/logs` — read recent app activity in a cleaner format.
 - `/sftp` — test the SFTP connection and inspect the account starting directory without changing files.
 - `/temp` or `/storage` — inspect `/temp` over SFTP, including total size and the largest regular files, without changing files.
+- `/clear-temp` — preview and, after confirmation, delete recognized temporary media files inside `/temp` only when BotKeep confirms the app is stopped.
 - `/storage` — check disk space when Botkeep provides those details.
 - `/resources` — check processor and memory use when Botkeep provides those details.
 - `/github` or `/update` — see the newest commit in your GitHub repository.
