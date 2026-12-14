@@ -313,42 +313,73 @@ function formatPercent(value) {
 function formatResources(data) {
   const found = {};
   const visit = (value, depth = 0) => {
-    if (!value || typeof value !== "object" || depth > 5) return;
+    if (!value || typeof value !== "object" || depth > 6) return;
     for (const [key, child] of Object.entries(value)) {
       const metric = resourceKey(key);
       if (metric && (typeof child === "number" || typeof child === "string") && child !== "") {
-        // Prefer the direct measurement over a repeated nested copy.
-        if (found[metric] === undefined || !key.includes(".")) found[metric] = child;
+        if (found[metric] === undefined) found[metric] = child;
       } else if (child && typeof child === "object") visit(child, depth + 1);
     }
   };
-  if (Array.isArray(data)) {
-    for (const item of data) {
-      if (Array.isArray(item) && item.length === 2) {
-        const metric = resourceKey(item[0]);
-        if (metric && found[metric] === undefined) found[metric] = item[1];
-      }
-    }
-  }
   visit(data);
-
-  const lines = ["✦ Server resources"];
-  const memory = formatMegabytes(found.memoryUsed);
-  const memoryLimit = formatMegabytes(found.memoryLimit);
-  const cpu = formatPercent(found.cpuUsed);
-  const cpuLimit = formatPercent(found.cpuLimit);
-  const storage = formatMegabytes(found.storageUsed);
-  const storageLimit = formatMegabytes(found.storageLimit);
-  const rx = formatBytes(found.networkRx);
-  const tx = formatBytes(found.networkTx);
-
-  if (memory) lines.push("• Memory: " + memory + (memoryLimit ? " of " + memoryLimit : ""));
-  if (cpu) lines.push("• CPU usage: " + cpu + (cpuLimit ? " (limit: " + cpuLimit + ")" : ""));
-  if (storage) lines.push("• Storage: " + storage + (storageLimit ? " of " + storageLimit : ""));
-  if (rx) lines.push("• Network received: " + rx);
-  if (tx) lines.push("• Network sent: " + tx);
-  return lines.length > 1 ? lines.join("\n") : "Botkeep hasn't provided any readable processor, memory, storage, or network measurements.";
+  const lines = ["Resources"];
+  const addCapacity = (name, usedValue, limitValue, format) => {
+    const used = format(usedValue), limit = format(limitValue);
+    if (!used && !limit) return;
+    const rawUsed = Number(usedValue), rawLimit = Number(limitValue);
+    const available = Number.isFinite(rawUsed) && Number.isFinite(rawLimit) && rawLimit >= rawUsed
+      ? format(rawLimit - rawUsed) : null;
+    const details = [];
+    if (used) details.push("Used: " + used);
+    if (available) details.push("Available: " + available);
+    if (limit) details.push("Limit: " + limit);
+    lines.push("• " + name + " — " + details.join(" · "));
+  };
+  addCapacity("RAM", found.memoryUsed, found.memoryLimit, formatMegabytes);
+  addCapacity("Storage", found.storageUsed, found.storageLimit, formatMegabytes);
+  addCapacity("CPU", found.cpuUsed, found.cpuLimit, formatPercent);
+  return lines.length > 1 ? lines.join("\n") : "Botkeep hasn't reported resource measurements for this app.";
 }
+
+function findNamedValue(value, names, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 7) return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findNamedValue(item, names, depth + 1);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (names.includes(keyName(key))) return child;
+  }
+  for (const child of Object.values(value)) {
+    const found = findNamedValue(child, names, depth + 1);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function formatRunningCommit(data) {
+  const commit = findNamedValue(data, [
+    "runningcommitsha", "runningcommit", "deployedcommitsha", "deployedcommit",
+    "runningrevision", "deployedrevision", "activerevision", "currentrunningcommitsha"
+  ]);
+  if (commit == null || commit === "") return "• Currently running commit: Not reported by Botkeep";
+  if (typeof commit === "object") {
+    const sha = commit.sha || commit.commitSha || commit.revision || commit.id;
+    const message = commit.message || commit.commitMessage;
+    if (!sha) return "• Currently running commit: Not reported by Botkeep";
+    return "• Currently running commit: " + clean(sha, 40) + (message ? " — " + clean(message, 140) : "");
+  }
+  const message = findNamedValue(data, ["runningcommitmessage", "deployedcommitmessage", "runningrevisionmessage"]);
+  return "• Currently running commit: " + clean(commit, 40) + (message ? " — " + clean(message, 140) : "");
+}
+
+function formatDashboard(data) {
+  return [formatStatus(data), formatResources(data), formatRunningCommit(data)].join("\n\n");
+}
+
 export function formatPlainLanguage(input, action = "status") {
   let data = input;
   if (typeof data === "string") {
@@ -357,7 +388,7 @@ export function formatPlainLanguage(input, action = "status") {
       try { data = JSON.parse(trimmed); } catch { return "Botkeep sent information in a format I couldn’t read. Please try again."; }
     } else return clean(trimmed, 3400) || "The service returned an empty response.";
   }
-  if (action === "resources") return formatResources(data);
+  if (action === "resources") return formatResources(data);\n  if (action === "dashboard") return formatDashboard(data);
   if (action === "logs") {
     const lines = getLogLines(data);
     return lines.length ? lines.slice(-30).map(line => "│ " + clean(line, 230)).join("\n") : "No recent log entries were provided.";
