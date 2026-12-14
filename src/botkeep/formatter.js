@@ -255,7 +255,101 @@ function getLogLines(data) {
   return [];
 }
 
-export function formatPlainLanguage(input, action = "status") {
+
+const resourceAliases = {
+  memoryusedmb: "memoryUsed",
+  memoryused: "memoryUsed",
+  memorylimitmb: "memoryLimit",
+  memorylimit: "memoryLimit",
+  cpuusedpercent: "cpuUsed",
+  cpuusagepercent: "cpuUsed",
+  cpupercent: "cpuUsed",
+  cpulimitpercent: "cpuLimit",
+  cpulimit: "cpuLimit",
+  storageusedmb: "storageUsed",
+  diskusedmb: "storageUsed",
+  storageused: "storageUsed",
+  storagelimitmb: "storageLimit",
+  disklimitmb: "storageLimit",
+  storagelimit: "storageLimit",
+  networkrxbytes: "networkRx",
+  networkreceivedbytes: "networkRx",
+  networktxbytes: "networkTx",
+  networksentbytes: "networkTx",
+};
+
+function resourceKey(path) {
+  const parts = String(path).split(".");
+  const leaf = keyName(parts[parts.length - 1]);
+  return resourceAliases[leaf] || null;
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value < 1000) return value.toLocaleString("en") + " bytes";
+  const units = ["KB", "MB", "GB", "TB"];
+  let amount = value;
+  let unit = -1;
+  while (amount >= 1000 && unit < units.length - 1) {
+    amount /= 1000;
+    unit++;
+  }
+  return amount.toFixed(1) + " " + units[unit];
+}
+
+function formatMegabytes(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  if (number >= 1000) return (number / 1000).toFixed(2).replace(/\\.?0+$/, "") + " GB";
+  return number.toFixed(1).replace(/\\.0$/, "") + " MB";
+}
+
+function formatPercent(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number.toFixed(2).replace(/0+$/, "").replace(/\\.$/, "") + "%" : null;
+}
+
+function formatResources(data) {
+  const found = {};
+  const visit = (value, depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 5) return;
+    for (const [key, child] of Object.entries(value)) {
+      const metric = resourceKey(key);
+      if (metric && (typeof child === "number" || typeof child === "string") && child !== "") {
+        // Prefer the direct measurement over a repeated nested copy.
+        if (found[metric] === undefined || !key.includes(".")) found[metric] = child;
+      } else if (child && typeof child === "object") visit(child, depth + 1);
+    }
+  };
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      if (Array.isArray(item) && item.length === 2) {
+        const metric = resourceKey(item[0]);
+        if (metric && found[metric] === undefined) found[metric] = item[1];
+      }
+    }
+  }
+  visit(data);
+
+  const lines = ["✦ Server resources"];
+  const memory = formatMegabytes(found.memoryUsed);
+  const memoryLimit = formatMegabytes(found.memoryLimit);
+  const cpu = formatPercent(found.cpuUsed);
+  const cpuLimit = formatPercent(found.cpuLimit);
+  const storage = formatMegabytes(found.storageUsed);
+  const storageLimit = formatMegabytes(found.storageLimit);
+  const rx = formatBytes(found.networkRx);
+  const tx = formatBytes(found.networkTx);
+
+  if (memory) lines.push("• Memory: " + memory + (memoryLimit ? " of " + memoryLimit : ""));
+  if (cpu) lines.push("• CPU usage: " + cpu + (cpuLimit ? " (limit: " + cpuLimit + ")" : ""));
+  if (storage) lines.push("• Storage: " + storage + (storageLimit ? " of " + storageLimit : ""));
+  if (rx) lines.push("• Network received: " + rx);
+  if (tx) lines.push("• Network sent: " + tx);
+  return lines.length > 1 ? lines.join("\\n") : "Botkeep hasn't provided any readable processor, memory, storage, or network measurements.";
+}
+\nexport function formatPlainLanguage(input, action = "status") {
   let data = input;
   if (typeof data === "string") {
     const trimmed = data.trim();
@@ -263,7 +357,7 @@ export function formatPlainLanguage(input, action = "status") {
       try { data = JSON.parse(trimmed); } catch { return "Botkeep sent information in a format I couldn’t read. Please try again."; }
     } else return clean(trimmed, 3400) || "The service returned an empty response.";
   }
-  if (action === "logs") {
+  if (action === "resources") return formatResources(data);\n  if (action === "logs") {
     const lines = getLogLines(data);
     return lines.length ? lines.slice(-30).map(line => "│ " + clean(line, 230)).join("\n") : "No recent log entries were provided.";
   }
