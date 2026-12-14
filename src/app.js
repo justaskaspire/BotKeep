@@ -68,6 +68,9 @@ async function handleMessage(message, env) {
     case "/logs":
       await runReadAction(env, chat, "logs", "Recent logs");
       break;
+    case "/sftp":
+      await runSftpDiagnostic(env, chat);
+      break;
     case "/pull":
       await askConfirmation(env, chat, "pull");
       break;
@@ -94,6 +97,12 @@ async function handleCallback(query, env) {
 
   const data = String(query.data || "");
   const chat = String(message.chat.id);
+
+  if (data === "sftp:test") {
+    await answerCallback(env, query.id, "Checking SFTP connection…");
+    await runSftpDiagnostic(env, chat);
+    return;
+  }
 
   if (data === "read:logs") {
     await answerCallback(env, query.id, "Loading logs…");
@@ -159,6 +168,7 @@ function dashboardKeyboard() {
     inline_keyboard: [
       [{ text: "🔄 Refresh", callback_data: "refresh" }, { text: "📜 Logs", callback_data: "read:logs" }],
       [{ text: "⬇️ Pull latest commit", callback_data: "ask:pull" }],
+      [{ text: "🔐 Test SFTP connection", callback_data: "sftp:test" }],
       [
         { text: "▶️ Start", callback_data: "ask:start" },
         { text: "⏹ Stop", callback_data: "ask:stop" },
@@ -193,6 +203,70 @@ async function runReadAction(env, chatId, action, title) {
   await sendMessage(env, chatId, (action === "logs" ? "✦ Recent logs" : "✦ just.a.bot") + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT), dashboardKeyboard());
 }
 
+
+async function runSftpDiagnostic(env, chatId) {
+  const required = ["SFTP_USERNAME", "SFTP_PASSWORD"];
+  const missing = required.filter((key) => !env[key]);
+  if (missing.length) {
+    await sendMessage(
+      env,
+      chatId,
+      "SFTP isn't configured yet. Add these as Cloudflare Worker secrets: " +
+        missing.join(", ") +
+        ". The server and port are already set to node18.botkeep.cloud:2039.",
+      dashboardKeyboard(),
+    );
+    return;
+  }
+
+  let sftp;
+  try {
+    const { connect } = await import("edgeport/sftp");
+    sftp = await connect({
+      hostname: env.SFTP_HOST || "node18.botkeep.cloud",
+      port: Number(env.SFTP_PORT || 2039),
+      username: env.SFTP_USERNAME,
+      password: env.SFTP_PASSWORD,
+      timeoutMs: 10000,
+    });
+
+    const root = await sftp.realpath(".");
+    const entries = await sftp.list(root);
+    const visible = entries
+      .filter((entry) => entry.filename !== "." && entry.filename !== "..")
+      .slice(0, 25)
+      .map((entry) => {
+        const kind = entry.attrs.isDirectory ? "📁" : "📄";
+        return kind + " " + cleanDisplayText(entry.filename, 90);
+      });
+
+    const output = [
+      "✅ SFTP connection successful.",
+      "",
+      "Starting directory: " + cleanDisplayText(root, 180),
+      "Visible entries: " + entries.filter((entry) => entry.filename !== "." && entry.filename !== "..").length,
+      "",
+      visible.length ? visible.join("\n") : "The starting directory is empty.",
+      "",
+      "No files were changed or deleted.",
+    ].join("\n");
+    await sendMessage(env, chatId, output, dashboardKeyboard());
+  } catch (error) {
+    console.error("SFTP diagnostic failed:", safeError(error));
+    await sendMessage(
+      env,
+      chatId,
+      "❌ SFTP connection failed. Check the server, port, username, password and whether BotKeep allows connections from Cloudflare. No files were changed.",
+      dashboardKeyboard(),
+    );
+  } finally {
+    if (sftp) {
+      try { await sftp.close(); } catch (error) {
+        console.error("Could not close SFTP session:", safeError(error));
+      }
+    }
+  }
+}
 
 async function recordActivity(env, action, result) {
   // KV is optional so existing deployments keep working until the binding is added.
