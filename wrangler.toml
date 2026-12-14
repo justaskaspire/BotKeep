@@ -2,4 +2,8 @@ name = "botkeep-manager"
 main = "src/index.js"
 compatibility_date = "2026-12-13"
 
+[[kv_namespaces]]
+binding = "ACTIVITY_LOGS"
+id = "5db6f610ad3b4692988bc9a5e70bd256"
+
 [previews]
