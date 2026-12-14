@@ -123,6 +123,10 @@ function readableValue(key, value) {
     const lower = text.toLowerCase();
     if (normalized === "status" || normalized === "state") {
       if (["running", "online", "active", "ready", "healthy"].includes(lower)) return "Running normally";
+      if (["starting", "booting", "initializing", "initialising", "provisioning"].includes(lower)) return "Starting";
+      if (["restarting", "rebooting"].includes(lower)) return "Restarting";
+      if (["stopping", "shutting_down", "terminating"].includes(lower)) return "Stopping";
+      if (["queued", "pending", "deploying"].includes(lower)) return "Waiting to start";
       if (["stopped", "offline", "inactive"].includes(lower)) return "Stopped";
       if (["failed", "error", "crashed"].includes(lower)) return "Not running — an error was reported";
     }
@@ -168,11 +172,14 @@ function formatStatus(data) {
   const status = findField(data, "status") ?? findField(data, "state");
   const normalizedStatus = String(status ?? "").toLowerCase();
   const running = ["running", "online", "active", "ready", "healthy"].includes(normalizedStatus);
+  const transitional = ["starting", "booting", "initializing", "initialising", "provisioning", "restarting", "rebooting", "stopping", "shutting_down", "terminating", "queued", "pending", "deploying"].includes(normalizedStatus);
   const statusLine = running
     ? "🟢 " + clean(name, 100) + " is currently running."
-    : status != null
-      ? "🔴 " + clean(name, 100) + " status: " + readableValue("status", status) + "."
-      : "ℹ️ Status information was returned for " + clean(name, 100) + ".";
+    : transitional
+      ? "🟡 " + clean(name, 100) + " — " + readableValue("status", status) + "."
+      : status != null
+        ? "🔴 " + clean(name, 100) + " status: " + readableValue("status", status) + "."
+        : "ℹ️ Status information was returned for " + clean(name, 100) + ".";
 
   const lines = [statusLine];
   const runtime = findField(data, "runtime");
