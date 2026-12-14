@@ -395,7 +395,8 @@ export function formatPlainLanguage(input, action = "status") {
       try { data = JSON.parse(trimmed); } catch { return "Botkeep sent information in a format I couldn’t read. Please try again."; }
     } else return clean(trimmed, 3400) || "The service returned an empty response.";
   }
-  if (action === "resources") return formatResources(data);\n  if (action === "dashboard") return formatDashboard(data);
+  if (action === "resources") return formatResources(data);
+  if (action === "dashboard") return formatDashboard(data);
   if (action === "logs") {
     const lines = getLogLines(data);
     return lines.length ? lines.slice(-30).map(line => "│ " + clean(line, 230)).join("\n") : "No recent log entries were provided.";
