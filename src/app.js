@@ -65,6 +65,9 @@ async function handleMessage(message, env) {
     case "/status":
       await runReadAction(env, chat, "dashboard", "just.a.bot");
       break;
+    case "/logs":
+      await runReadAction(env, chat, "logs", "Recent logs");
+      break;
     case "/pull":
       await askConfirmation(env, chat, "pull");
       break;
@@ -91,6 +94,12 @@ async function handleCallback(query, env) {
 
   const data = String(query.data || "");
   const chat = String(message.chat.id);
+
+  if (data === "read:logs") {
+    await answerCallback(env, query.id, "Loading logs…");
+    await runReadAction(env, chat, "logs", "Recent logs");
+    return;
+  }
 
   if (data === "refresh") {
     await answerCallback(env, query.id, "Refreshing…");
@@ -124,6 +133,7 @@ async function handleCallback(query, env) {
     await answerCallback(env, query.id, "Working on it…");
     const botkeepAction = action === "pull" ? "restart" : action;
     const result = await callBotkeep(env, botkeepAction);
+    await recordActivity(env, action, result);
     const label = action === "start" ? "Start" : action[0].toUpperCase() + action.slice(1);
     const output = result.ok
       ? action === "pull"
@@ -147,7 +157,7 @@ function isAllowed(message, env, callbackUserId) {
 function dashboardKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: "🔄 Refresh", callback_data: "refresh" }],
+      [{ text: "🔄 Refresh", callback_data: "refresh" }, { text: "📜 Logs", callback_data: "read:logs" }],
       [{ text: "⬇️ Pull latest commit", callback_data: "ask:pull" }],
       [
         { text: "▶️ Start", callback_data: "ask:start" },
@@ -177,8 +187,52 @@ async function runReadAction(env, chatId, action, title) {
     await sendMessage(env, chatId, "I couldn't load the dashboard: " + result.message, dashboardKeyboard());
     return;
   }
-  const output = formatPlainLanguage(result.data, "dashboard");
-  await sendMessage(env, chatId, "✦ just.a.bot\n\n" + output.slice(0, MAX_TELEGRAM_TEXT), dashboardKeyboard());
+  const output = action === "logs"
+    ? await renderCombinedLogs(env, result.data)
+    : formatPlainLanguage(result.data, "dashboard");
+  await sendMessage(env, chatId, (action === "logs" ? "✦ Recent logs" : "✦ just.a.bot") + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT), dashboardKeyboard());
+}
+
+
+async function recordActivity(env, action, result) {
+  // KV is optional so existing deployments keep working until the binding is added.
+  if (!env.ACTIVITY_LOGS || typeof env.ACTIVITY_LOGS.put !== "function") return;
+  const entry = {
+    timestamp: new Date().toISOString(),
+    action: action === "pull" ? "Pull latest commit and restart" : action[0].toUpperCase() + action.slice(1),
+    result: result.ok ? "Accepted by Botkeep" : "Failed",
+    details: result.ok ? "BotKeep accepted the request." : cleanDisplayText(result.message || "Request failed", 180),
+  };
+  const key = "activity:" + Date.now() + ":" + crypto.randomUUID();
+  try { await env.ACTIVITY_LOGS.put(key, JSON.stringify(entry), { expirationTtl: 60 * 60 * 24 * 30 }); }
+  catch (error) { console.error("Could not save activity log:", safeError(error)); }
+}
+
+async function renderCombinedLogs(env, runtimeData) {
+  const runtimeLines = formatPlainLanguage(runtimeData, "logs");
+  let activityLines = "Activity history storage isn't connected yet.";
+  if (env.ACTIVITY_LOGS && typeof env.ACTIVITY_LOGS.list === "function") {
+    try {
+      const listed = await env.ACTIVITY_LOGS.list({ prefix: "activity:", limit: 50 });
+      const entries = [];
+      for (const key of (listed.keys || []).slice(-20).reverse()) {
+        const raw = await env.ACTIVITY_LOGS.get(key.name);
+        if (!raw) continue;
+        try {
+          const item = JSON.parse(raw);
+          entries.push("│ " + cleanDisplayText(item.timestamp || "", 40) + " · " +
+            cleanDisplayText(item.action || "Action", 60) + " · " +
+            cleanDisplayText(item.result || "Unknown", 50) +
+            (item.details ? " — " + cleanDisplayText(item.details, 130) : ""));
+        } catch { /* Ignore malformed stored entries. */ }
+      }
+      activityLines = entries.length ? entries.join("\n") : "No BotKeep actions have been recorded yet.";
+    } catch (error) {
+      activityLines = "Activity history couldn't be loaded.";
+      console.error("Could not read activity logs:", safeError(error));
+    }
+  }
+  return "APPLICATION CONSOLE\n" + runtimeLines + "\n\nBOTKEEP ACTIVITY\n" + activityLines;
 }
 
 async function callBotkeep(env, action) {
@@ -186,7 +240,7 @@ async function callBotkeep(env, action) {
     return { ok: false, message: "The manager isn't connected to Botkeep yet. Its connection settings are missing." };
   }
 
-  const allowedActions = ["dashboard", "restart", "stop", "start"];
+  const allowedActions = ["dashboard", "logs", "restart", "stop", "start"];
   if (!allowedActions.includes(action)) return { ok: false, message: "The manager doesn't support that action." };
 
   const list = await botkeepRequest(env, "/api/v1/developer/workloads?limit=100");
@@ -201,6 +255,9 @@ async function callBotkeep(env, action) {
   }
 
   const workloadId = workloads[0].id;
+  if (action === "logs") {
+    return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId) + "/logs?lines=50");
+  }
   if (["restart", "stop", "start"].includes(action)) {
     return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId) + "/actions", {
       method: "POST",
