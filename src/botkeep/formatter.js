@@ -349,7 +349,7 @@ function formatResources(data) {
   if (tx) lines.push("• Network sent: " + tx);
   return lines.length > 1 ? lines.join("\n") : "Botkeep hasn't provided any readable processor, memory, storage, or network measurements.";
 }
-\nexport function formatPlainLanguage(input, action = "status") {
+export function formatPlainLanguage(input, action = "status") {
   let data = input;
   if (typeof data === "string") {
     const trimmed = data.trim();
