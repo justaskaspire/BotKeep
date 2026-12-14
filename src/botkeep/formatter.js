@@ -392,26 +392,25 @@ function formatRunningCommit(data) {
   return "• Currently running commit: " + clean(commit, 40) + (message ? " — " + clean(message, 140) : "");
 }
 
-function formatDashboard(data) {
-  return [formatStatus(data, false), formatResources(data), formatRunningCommit(data)].join("\n\n");
+function formatAppState(data) {
+  const name = findField(data, "name") || findField(data, "workloadname") || "just.a.bot";
+  const status = findField(data, "status") ?? findField(data, "state");
+  const normalized = String(status ?? "").toLowerCase();
+  if (["running", "online", "active", "ready", "healthy"].includes(normalized)) {
+    return "🟢 " + clean(name, 100) + " — Running";
+  }
+  if (["starting", "booting", "initializing", "initialising", "provisioning"].includes(normalized)) {
+    return "🟡 " + clean(name, 100) + " — Starting";
+  }
+  if (["restarting", "rebooting"].includes(normalized)) return "🟡 " + clean(name, 100) + " — Restarting";
+  if (["stopping", "shutting_down", "terminating"].includes(normalized)) return "🟡 " + clean(name, 100) + " — Stopping";
+  if (["queued", "pending", "deploying"].includes(normalized)) return "🟡 " + clean(name, 100) + " — Waiting to start";
+  if (["stopped", "offline", "inactive"].includes(normalized)) return "🔴 " + clean(name, 100) + " — Stopped";
+  if (["failed", "error", "crashed"].includes(normalized)) return "🔴 " + clean(name, 100) + " — Failed";
+  return "ℹ️ " + clean(name, 100) + " — Status not reported by Botkeep";
 }
 
-export function formatPlainLanguage(input, action = "status") {
-  let data = input;
-  if (typeof data === "string") {
-    const trimmed = data.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-      try { data = JSON.parse(trimmed); } catch { return "Botkeep sent information in a format I couldn’t read. Please try again."; }
-    } else return clean(trimmed, 3400) || "The service returned an empty response.";
-  }
-  if (action === "resources") return formatResources(data);
-  if (action === "dashboard") return formatDashboard(data);
-  if (action === "logs") {
-    const lines = getLogLines(data);
-    return lines.length ? lines.slice(-30).map(line => "│ " + clean(line, 230)).join("\n") : "No recent log entries were provided.";
-  }
-  if (action === "status") return formatStatus(data);
-  const rows = [];
-  collect(data, rows);
-  return rows.length ? rows.join("\n") : "Botkeep replied, but did not provide any readable details.";
+function formatDashboard(data) {
+  return [formatAppState(data), formatResources(data), formatRunningCommit(data)].join("\n\n");
 }
+
