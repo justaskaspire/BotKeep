@@ -301,13 +301,13 @@ function formatBytes(bytes) {
 function formatMegabytes(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) return null;
-  if (number >= 1000) return (number / 1000).toFixed(2).replace(/\\.?0+$/, "") + " GB";
-  return number.toFixed(1).replace(/\\.0$/, "") + " MB";
+  if (number >= 1000) return (number / 1000).toFixed(2).replace(/\.?0+$/, "") + " GB";
+  return number.toFixed(1).replace(/\.0$/, "") + " MB";
 }
 
 function formatPercent(value) {
   const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number.toFixed(2).replace(/0+$/, "").replace(/\\.$/, "") + "%" : null;
+  return Number.isFinite(number) && number >= 0 ? number.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "%" : null;
 }
 
 function formatResources(data) {
@@ -347,7 +347,7 @@ function formatResources(data) {
   if (storage) lines.push("• Storage: " + storage + (storageLimit ? " of " + storageLimit : ""));
   if (rx) lines.push("• Network received: " + rx);
   if (tx) lines.push("• Network sent: " + tx);
-  return lines.length > 1 ? lines.join("\\n") : "Botkeep hasn't provided any readable processor, memory, storage, or network measurements.";
+  return lines.length > 1 ? lines.join("\n") : "Botkeep hasn't provided any readable processor, memory, storage, or network measurements.";
 }
 \nexport function formatPlainLanguage(input, action = "status") {
   let data = input;
