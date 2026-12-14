@@ -62,29 +62,11 @@ async function handleMessage(message, env) {
   switch (command) {
     case "/start":
     case "/help":
-      await sendMessage(env, chat, dashboardText(), dashboardKeyboard());
-      break;
     case "/status":
-      await runReadAction(env, chat, "status", "App status");
-      break;
-    case "/logs":
-      await runReadAction(env, chat, "logs", "Recent app activity", true);
-      break;
-    case "/storage":
-      await runReadAction(env, chat, "storage", "Disk space");
-      break;
-    case "/resources":
-      await runReadAction(env, chat, "resources", "Processor and memory");
-      break;
-    case "/github":
-    case "/update":
-      await runGitHubUpdateCheck(env, chat);
+      await runReadAction(env, chat, "dashboard", "just.a.bot");
       break;
     case "/pull":
       await askConfirmation(env, chat, "pull");
-      break;
-    case "/deploy":
-      await sendMessage(env, chat, await deploymentGuidance(env));
       break;
     case "/restart":
       await askConfirmation(env, chat, "restart");
@@ -112,24 +94,7 @@ async function handleCallback(query, env) {
 
   if (data === "refresh") {
     await answerCallback(env, query.id, "Refreshing…");
-    await runReadAction(env, chat, "status", "App status");
-    return;
-  }
-
-  if (data.startsWith("read:")) {
-    const action = data.slice(5);
-    const titles = { logs: "Recent app activity", storage: "Disk space", resources: "Processor and memory", status: "App status" };
-    if (action === "github") {
-      await answerCallback(env, query.id, "Checking GitHub…");
-      await runGitHubUpdateCheck(env, chat);
-      return;
-    }
-    if (!titles[action]) {
-      await answerCallback(env, query.id, "I don't recognize that option. Please open the dashboard again.");
-      return;
-    }
-    await answerCallback(env, query.id, "Loading…");
-    await runReadAction(env, chat, action, titles[action], action === "logs");
+    await runReadAction(env, chat, "dashboard", "just.a.bot");
     return;
   }
 
@@ -179,171 +144,18 @@ function isAllowed(message, env, callbackUserId) {
   return true;
 }
 
-function dashboardText() {
-  return [
-    "✦ BOTKEEP  /  MANAGER",
-    "━━━━━━━━━━━━━━━━━━",
-    "App  ·  just.a.bot",
-    "",
-    "MONITOR",
-    "/status     Check app status and warnings",
-    "/logs        Recent app activity",
-    "/storage   Available disk space",
-    "/resources Processor and memory use",
-    "/github     Latest GitHub commit",
-    "/update    Check for updates",
-    "/pull       Get the latest GitHub code and restart",
-    "/deploy    Deployment instructions",
-    "",
-    "CONTROL",
-    "/restart   Restart application",
-    "/stop        Stop application",
-    "/startbot Start application",
-    "",
-    "Private access only  ·  Owner protected",
-  ].join("\n");
-}
-
 function dashboardKeyboard() {
   return {
     inline_keyboard: [
-      [
-        { text: "📊 Status", callback_data: "refresh" },
-        { text: "📜 Logs", callback_data: "read:logs" },
-      ],
-      [
-        { text: "💾 Storage", callback_data: "read:storage" },
-        { text: "⚙️ Resources", callback_data: "read:resources" },
-      ],
-      [{ text: "🐙 GitHub update", callback_data: "read:github" }],
+      [{ text: "🔄 Refresh", callback_data: "refresh" }],
       [{ text: "⬇️ Pull latest commit", callback_data: "ask:pull" }],
       [
-        { text: "🔄 Restart", callback_data: "ask:restart" },
+        { text: "▶️ Start", callback_data: "ask:start" },
         { text: "⏹ Stop", callback_data: "ask:stop" },
       ],
-      [{ text: "▶️ Start", callback_data: "ask:start" }],
+      [{ text: "🔁 Restart", callback_data: "ask:restart" }],
     ],
   };
-}
-
-async function runGitHubUpdateCheck(env, chatId) {
-  const repository = env.GITHUB_REPOSITORY || "justaskaspire/just.a.bot";
-  const branch = env.GITHUB_BRANCH || "main";
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[A-Za-z0-9_.\/-]+$/.test(branch)) {
-    await sendMessage(env, chatId, "The GitHub repository or branch setting doesn't look right. Please check the manager settings.");
-    return;
-  }
-
-  try {
-    const endpoint = new URL("https://api.github.com/repos/" + repository + "/commits");
-    endpoint.searchParams.set("sha", branch);
-    endpoint.searchParams.set("per_page", "1");
-
-    // Cache the latest-commit response briefly to avoid repeated API calls.
-    const cache = caches.default;
-    const cacheKey = new Request(endpoint.toString(), { method: "GET" });
-    let cached = await cache.match(cacheKey);
-    let commits;
-
-    if (cached) {
-      commits = await cached.json();
-    } else {
-      const headers = {
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "BotKeep-Manager",
-      };
-      if (env.GITHUB_TOKEN) headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
-
-      const response = await fetch(endpoint, {
-        headers,
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (response.status === 403 || response.status === 429) {
-        const remaining = response.headers.get("x-ratelimit-remaining");
-        const reset = response.headers.get("x-ratelimit-reset");
-        const retryAfter = response.headers.get("retry-after");
-        const body = await response.json().catch(() => ({}));
-        const isRateLimited = response.status === 429 || remaining === "0" ||
-          /rate limit|secondary rate/i.test(String(body.message || ""));
-
-        if (isRateLimited) {
-          let wait = "";
-          if (retryAfter && /^\d+$/.test(retryAfter)) {
-            wait = " Retry after about " + retryAfter + " seconds.";
-          } else if (remaining === "0" && reset && /^\d+$/.test(reset)) {
-            const seconds = Math.max(0, Number(reset) - Math.floor(Date.now() / 1000));
-            wait = " Try again in about " + seconds + " seconds (UTC reset time available from GitHub).";
-          } else {
-            wait = " Wait at least 60 seconds before retrying.";
-          }
-          await sendMessage(env, chatId, "GitHub is temporarily limiting update checks." + wait);
-        } else {
-          await sendMessage(env, chatId, "GitHub wouldn't let me check for updates. " +
-            cleanDisplayText(body.message || "Please check that GitHub access is configured.", 250));
-        }
-        return;
-      }
-
-      if (!response.ok) {
-        await sendMessage(env, chatId, "I couldn't check GitHub just now. Please try again shortly.");
-        return;
-      }
-
-      commits = await response.json();
-      const cacheResponse = new Response(JSON.stringify(commits), {
-        headers: { "Cache-Control": "public, max-age=60", "Content-Type": "application/json" },
-      });
-      await cache.put(cacheKey, cacheResponse);
-    }
-    const commit = Array.isArray(commits) ? commits[0] : null;
-    if (!commit?.sha || !commit.commit) {
-      await sendMessage(env, chatId, "I couldn't find a recent commit for " + repository + " on the " + branch + " branch.");
-      return;
-    }
-    const message = cleanDisplayText(commit.commit.message || "No commit message", 500);
-    const author = cleanDisplayText(commit.commit.author?.name || commit.author?.login || "Unknown", 100);
-    const date = cleanDisplayText(commit.commit.author?.date || "Unknown", 80);
-    const shortSha = commit.sha.slice(0, 12);
-    const link = commit.html_url || "https://github.com/" + repository + "/commits/" + encodeURIComponent(branch);
-    await sendMessage(env, chatId, [
-      "✦ GitHub update check",
-      "",
-      "Repository: " + repository,
-      "Branch: " + branch,
-      "Latest commit: " + shortSha,
-      "Author: " + author,
-      "Date: " + humanDate(date),
-      "",
-      "Message: " + message,
-      "",
-      "Commit: " + link,
-      "",
-      "This only checks whether new code is available. It doesn't confirm that the code has been installed. Use /deploy for the next steps.",
-    ].join("\n"));
-  } catch (error) {
-    await sendMessage(env, chatId, "I couldn't reach GitHub to check for updates. Please try again shortly.");
-  }
-}
-
-async function deploymentGuidance(env) {
-  const repository = env.GITHUB_REPOSITORY || "justaskaspire/just.a.bot";
-  const branch = env.GITHUB_BRANCH || "main";
-  return [
-    "✦ Deploy just.a.bot",
-    "",
-    "To deploy an update, open your app in Botkeep and use its GitHub tab. Botkeep currently documents deployment through that dashboard, not through this Telegram manager.",
-    "",
-    "1. Open Botkeep and select just.a.bot.",
-    "2. Open the GitHub tab.",
-    "3. Select " + repository + " and branch " + branch + ".",
-    "4. Preview the revision and review changed files.",
-    "5. Apply the update and choose whether to restart.",
-    "6. Check /status and /logs here after deployment.",
-    "",
-    "No deployment has been triggered by this command."
-  ].join("\n");
 }
 
 async function askConfirmation(env, chatId, action) {
@@ -359,62 +171,14 @@ async function askConfirmation(env, chatId, action) {
   });
 }
 
-async function runReadAction(env, chatId, action, title, redact = false) {
+async function runReadAction(env, chatId, action, title) {
   const result = await callBotkeep(env, action);
   if (!result.ok) {
-    await sendMessage(env, chatId, "I couldn't load " + title.toLowerCase() + ": " + result.message);
+    await sendMessage(env, chatId, "I couldn't load the dashboard: " + result.message, dashboardKeyboard());
     return;
   }
-
-  let data = result.data;
-  if (action === "storage" || action === "resources") {
-    const terms = action === "storage" ? /storage|disk|volume/i : /memory|ram|cpu|resource/i;
-    const matches = collectMatchingFields(data, terms);
-    if (matches.length) {
-      data = Object.fromEntries(matches);
-    } else {
-      data = {
-        note: action === "storage"
-          ? "Botkeep hasn't provided any storage measurements for this app."
-          : "Botkeep hasn't provided any live processor or memory measurements for this app.",
-        workloadDetails: data,
-      };
-    }
-  }
-
-  let output = formatPlainLanguage(data, action);
-  if (redact) output = redactSensitiveText(output);
-  if (!output) output = "Botkeep didn't send back any details.";
-  await sendMessage(env, chatId, "✦ " + title + "\n\n" + output.slice(0, MAX_TELEGRAM_TEXT));
-}
-
-function humanDate(value) {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return cleanDisplayText(value, 80);
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC", timeZoneName: "short" }).format(date);
-}
-
-function cleanDisplayText(value,maxLength=180) {
-  const text=String(value).replace(/[\u0000-\u001F\u007F]/g," ").replace(/\s+/g," ").trim();
-  return text.length>maxLength ? text.slice(0,maxLength-1)+"…" : text;
-}
-function findLogLines(data) {
-  if (typeof data === "string") return data.split(/\r?\n/).filter(Boolean);
-  if (Array.isArray(data)) return data.map(item => typeof item === "string" ? item : item && typeof item === "object" ? [item.timestamp || item.time, item.level, item.message || item.text || item.log].filter(Boolean).join(" · ") : String(item)).filter(Boolean);
-  if (data && typeof data === "object") {
-    for (const key of ["logs", "lines", "items", "entries", "data", "results"]) if (data[key] != null) { const lines = findLogLines(data[key]); if (lines.length) return lines; }
-    if (data.message || data.text || data.log) return [String(data.message || data.text || data.log)];
-  }
-  return [];
-}
-function collectMatchingFields(value, pattern, prefix = "", found = [], depth = 0) {
-  if (!value || typeof value !== "object" || depth > 5) return found;
-  for (const [key, child] of Object.entries(value)) {
-    const path = prefix ? prefix + "." + key : key;
-    if (pattern.test(key)) found.push([path, child]);
-    if (child && typeof child === "object") collectMatchingFields(child, pattern, path, found, depth + 1);
-  }
-  return found.slice(0, 30);
+  const output = formatPlainLanguage(result.data, "dashboard");
+  await sendMessage(env, chatId, "✦ just.a.bot\n\n" + output.slice(0, MAX_TELEGRAM_TEXT), dashboardKeyboard());
 }
 
 async function callBotkeep(env, action) {
@@ -422,7 +186,7 @@ async function callBotkeep(env, action) {
     return { ok: false, message: "The manager isn't connected to Botkeep yet. Its connection settings are missing." };
   }
 
-  const allowedActions = ["status", "logs", "storage", "resources", "restart", "stop", "start"];
+  const allowedActions = ["dashboard", "restart", "stop", "start"];
   if (!allowedActions.includes(action)) return { ok: false, message: "The manager doesn't support that action." };
 
   const list = await botkeepRequest(env, "/api/v1/developer/workloads?limit=100");
@@ -437,9 +201,6 @@ async function callBotkeep(env, action) {
   }
 
   const workloadId = workloads[0].id;
-  if (action === "logs") {
-    return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId) + "/logs?lines=100");
-  }
   if (["restart", "stop", "start"].includes(action)) {
     return botkeepRequest(env, "/api/v1/developer/workloads/" + encodeURIComponent(workloadId) + "/actions", {
       method: "POST",

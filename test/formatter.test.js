@@ -69,3 +69,36 @@ test("ordinary log messages remain readable", () => {
   assert.match(output, /Connected to Telegram/);
   assert.doesNotMatch(output, /\[/);
 });
+
+
+test("combined dashboard shows RAM, storage, CPU capacity and the running revision only", () => {
+  const output = formatPlainLanguage({
+    application: { name: "just.a.bot", status: "starting" },
+    memoryUsedMb: 90.9,
+    memoryLimitMb: 512,
+    storageUsedMb: 80.7,
+    storageLimitMb: 1024,
+    cpuUsedPercent: 12.5,
+    cpuLimitPercent: 50,
+    deployedCommitSha: "1234567890abcdef",
+    deployedCommitMessage: "Fix Telegram handlers",
+    latestCommitSha: "newer-but-not-running"
+  }, "dashboard");
+  assert.match(output, /just\.a\.bot/);
+  assert.match(output, /Starting/i);
+  assert.match(output, /RAM — Used: 90\.9 MB · Available: 421\.1 MB · Limit: 512 MB/);
+  assert.match(output, /Storage — Used: 80\.7 MB · Available: 943\.3 MB · Limit: 1 GB/);
+  assert.match(output, /CPU — Used: 12\.5% · Available: 37\.5% · Limit: 50%/);
+  assert.match(output, /Currently running commit: 1234567890abcdef — Fix Telegram handlers/);
+  assert.doesNotMatch(output, /newer-but-not-running/);
+});
+
+test("dashboard never substitutes GitHub's latest commit for the running revision", () => {
+  const output = formatPlainLanguage({
+    name: "just.a.bot",
+    status: "running",
+    latestCommitSha: "latest-from-GitHub"
+  }, "dashboard");
+  assert.match(output, /Currently running commit: Not reported by Botkeep/);
+  assert.doesNotMatch(output, /latest-from-GitHub/);
+});

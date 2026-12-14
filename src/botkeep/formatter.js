@@ -123,6 +123,10 @@ function readableValue(key, value) {
     const lower = text.toLowerCase();
     if (normalized === "status" || normalized === "state") {
       if (["running", "online", "active", "ready", "healthy"].includes(lower)) return "Running normally";
+      if (["starting", "booting", "initializing", "initialising", "provisioning"].includes(lower)) return "Starting";
+      if (["restarting", "rebooting"].includes(lower)) return "Restarting";
+      if (["stopping", "shutting_down", "terminating"].includes(lower)) return "Stopping";
+      if (["queued", "pending", "deploying"].includes(lower)) return "Waiting to start";
       if (["stopped", "offline", "inactive"].includes(lower)) return "Stopped";
       if (["failed", "error", "crashed"].includes(lower)) return "Not running — an error was reported";
     }
@@ -163,16 +167,19 @@ function collect(value, rows, depth = 0) {
   }
 }
 
-function formatStatus(data) {
+function formatStatus(data, includeExtras = true) {
   const name = findField(data, "name") || findField(data, "workloadname") || "Your application";
   const status = findField(data, "status") ?? findField(data, "state");
   const normalizedStatus = String(status ?? "").toLowerCase();
   const running = ["running", "online", "active", "ready", "healthy"].includes(normalizedStatus);
+  const transitional = ["starting", "booting", "initializing", "initialising", "provisioning", "restarting", "rebooting", "stopping", "shutting_down", "terminating", "queued", "pending", "deploying"].includes(normalizedStatus);
   const statusLine = running
     ? "🟢 " + clean(name, 100) + " is currently running."
-    : status != null
-      ? "🔴 " + clean(name, 100) + " status: " + readableValue("status", status) + "."
-      : "ℹ️ Status information was returned for " + clean(name, 100) + ".";
+    : transitional
+      ? "🟡 " + clean(name, 100) + " — " + readableValue("status", status) + "."
+      : status != null
+        ? "🔴 " + clean(name, 100) + " status: " + readableValue("status", status) + "."
+        : "ℹ️ Status information was returned for " + clean(name, 100) + ".";
 
   const lines = [statusLine];
   const runtime = findField(data, "runtime");
@@ -209,7 +216,7 @@ function formatStatus(data) {
   const requested = findField(data, "requestedat");
   if (requested != null) lines.push("• Operation requested: " + formatDate(requested));
 
-  if (lines.length === 1) {
+  if (lines.length === 1 && includeExtras) {
     const extras = [];
     collect(data, extras);
     lines.push(...extras);
@@ -255,6 +262,159 @@ function getLogLines(data) {
   return [];
 }
 
+
+const resourceAliases = {
+  memoryusedmb: "memoryUsed",
+  memoryused: "memoryUsed",
+  memorylimitmb: "memoryLimit",
+  memorylimit: "memoryLimit",
+  memoryavailablemb: "memoryAvailable",
+  ramusedmb: "memoryUsed",
+  ramlimitmb: "memoryLimit",
+  ramavailablemb: "memoryAvailable",
+  cpuusedpercent: "cpuUsed",
+  cpuusagepercent: "cpuUsed",
+  cpupercent: "cpuUsed",
+  cpulimitpercent: "cpuLimit",
+  cpulimit: "cpuLimit",
+  cpuavailablepercent: "cpuAvailable",
+  storageusedmb: "storageUsed",
+  diskusedmb: "storageUsed",
+  storageused: "storageUsed",
+  storagelimitmb: "storageLimit",
+  disklimitmb: "storageLimit",
+  storagelimit: "storageLimit",
+  storageavailablemb: "storageAvailable",
+  diskavailablemb: "storageAvailable",
+  networkrxbytes: "networkRx",
+  networkreceivedbytes: "networkRx",
+  networktxbytes: "networkTx",
+  networksentbytes: "networkTx",
+};
+
+function resourceKey(path) {
+  const parts = String(path).split(".");
+  const leaf = keyName(parts[parts.length - 1]);
+  return resourceAliases[leaf] || null;
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (value < 1000) return value.toLocaleString("en") + " bytes";
+  const units = ["KB", "MB", "GB", "TB"];
+  let amount = value;
+  let unit = -1;
+  while (amount >= 1000 && unit < units.length - 1) {
+    amount /= 1000;
+    unit++;
+  }
+  return amount.toFixed(1) + " " + units[unit];
+}
+
+function formatMegabytes(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  if (number >= 1000) return (number / 1000).toFixed(1).replace(/\.0$/, "") + " GB";
+  return number.toFixed(1).replace(/\.0$/, "") + " MB";
+}
+
+function formatPercent(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number.toFixed(2).replace(/0+$/, "").replace(/\.$/, "") + "%" : null;
+}
+
+function formatResources(data) {
+  const found = {};
+  const visit = (value, depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 6) return;
+    for (const [key, child] of Object.entries(value)) {
+      const metric = resourceKey(key);
+      if (metric && (typeof child === "number" || typeof child === "string") && child !== "") {
+        if (found[metric] === undefined) found[metric] = child;
+      } else if (child && typeof child === "object") visit(child, depth + 1);
+    }
+  };
+  visit(data);
+  const lines = ["Resources"];
+  const addCapacity = (name, usedValue, availableValue, limitValue, format) => {
+    const used = format(usedValue), limit = format(limitValue);
+    if (!used && availableValue == null && !limit) return;
+    const rawUsed = Number(usedValue), rawLimit = Number(limitValue);
+    const available = availableValue != null
+      ? format(availableValue)
+      : Number.isFinite(rawUsed) && Number.isFinite(rawLimit) && rawLimit >= rawUsed
+        ? format(rawLimit - rawUsed) : null;
+    const details = [];
+    if (used) details.push("Used: " + used);
+    if (available) details.push("Available: " + available);
+    if (limit) details.push("Limit: " + limit);
+    lines.push("• " + name + " — " + details.join(" · "));
+  };
+  addCapacity("RAM", found.memoryUsed, found.memoryAvailable, found.memoryLimit, formatMegabytes);
+  addCapacity("Storage", found.storageUsed, found.storageAvailable, found.storageLimit, formatMegabytes);
+  addCapacity("CPU", found.cpuUsed, found.cpuAvailable, found.cpuLimit, formatPercent);
+  return lines.length > 1 ? lines.join("\n") : "Botkeep hasn't reported resource measurements for this app.";
+}
+
+function findNamedValue(value, names, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 7) return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findNamedValue(item, names, depth + 1);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (names.includes(keyName(key))) return child;
+  }
+  for (const child of Object.values(value)) {
+    const found = findNamedValue(child, names, depth + 1);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function formatRunningCommit(data) {
+  const commit = findNamedValue(data, [
+    "runningcommitsha", "runningcommit", "deployedcommitsha", "deployedcommit",
+    "runningrevision", "deployedrevision", "activerevision", "currentrunningcommitsha"
+  ]);
+  if (commit == null || commit === "") return "• Currently running commit: Not reported by Botkeep";
+  if (typeof commit === "object") {
+    const sha = commit.sha || commit.commitSha || commit.revision || commit.id;
+    const message = commit.message || commit.commitMessage;
+    if (!sha) return "• Currently running commit: Not reported by Botkeep";
+    return "• Currently running commit: " + clean(sha, 40) + (message ? " — " + clean(message, 140) : "");
+  }
+  const message = findNamedValue(data, ["runningcommitmessage", "deployedcommitmessage", "runningrevisionmessage"]);
+  return "• Currently running commit: " + clean(commit, 40) + (message ? " — " + clean(message, 140) : "");
+}
+
+function formatAppState(data) {
+  const name = findField(data, "name") || findField(data, "workloadname") || "just.a.bot";
+  const status = findField(data, "status") ?? findField(data, "state");
+  const normalized = String(status ?? "").toLowerCase();
+  if (["running", "online", "active", "ready", "healthy"].includes(normalized)) {
+    return "🟢 " + clean(name, 100) + " — Running";
+  }
+  if (["starting", "booting", "initializing", "initialising", "provisioning"].includes(normalized)) {
+    return "🟡 " + clean(name, 100) + " — Starting";
+  }
+  if (["restarting", "rebooting"].includes(normalized)) return "🟡 " + clean(name, 100) + " — Restarting";
+  if (["stopping", "shutting_down", "terminating"].includes(normalized)) return "🟡 " + clean(name, 100) + " — Stopping";
+  if (["queued", "pending", "deploying"].includes(normalized)) return "🟡 " + clean(name, 100) + " — Waiting to start";
+  if (["stopped", "offline", "inactive"].includes(normalized)) return "🔴 " + clean(name, 100) + " — Stopped";
+  if (["failed", "error", "crashed"].includes(normalized)) return "🔴 " + clean(name, 100) + " — Failed";
+  return "ℹ️ " + clean(name, 100) + " — Status not reported by Botkeep";
+}
+
+function formatDashboard(data) {
+  return [formatAppState(data), formatResources(data), formatRunningCommit(data)].join("\n\n");
+}
+
+
 export function formatPlainLanguage(input, action = "status") {
   let data = input;
   if (typeof data === "string") {
@@ -263,6 +423,7 @@ export function formatPlainLanguage(input, action = "status") {
       try { data = JSON.parse(trimmed); } catch { return "Botkeep sent information in a format I couldn’t read. Please try again."; }
     } else return clean(trimmed, 3400) || "The service returned an empty response.";
   }
+  if (action === "dashboard") return formatDashboard(data);
   if (action === "logs") {
     const lines = getLogLines(data);
     return lines.length ? lines.slice(-30).map(line => "│ " + clean(line, 230)).join("\n") : "No recent log entries were provided.";
