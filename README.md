@@ -8,6 +8,7 @@ BotKeep Manager is a private Telegram dashboard for checking and controlling one
 - `/status` — see whether your app is running and understand any warnings.
 - `/logs` — read recent app activity in a cleaner format.
 - `/sftp` — test the SFTP connection and inspect the account starting directory without changing files.
+- `/temp` or `/storage` — inspect `/temp` over SFTP, including total size and the largest regular files, without changing files.
 - `/storage` — check disk space when Botkeep provides those details.
 - `/resources` — check processor and memory use when Botkeep provides those details.
 - `/github` or `/update` — see the newest commit in your GitHub repository.
@@ -73,6 +74,10 @@ Use the same webhook secret that you saved as `TELEGRAM_WEBHOOK_SECRET`.
 - `/deploy` explains the supported dashboard process. It does not start a deployment by itself.
 - `/pull` sends a restart request. Botkeep pulls the newest GitHub code only when “Pull on start” is enabled in the app's GitHub settings.
 
+
+## Temporary storage inspection
+
+The `/temp` and `/storage` commands inspect only the verified `/temp` directory. The scan is read-only, bounded to 600 entries and 6 directory levels, counts regular files only, reports the largest files, and skips symbolic links or entries whose file type cannot be confirmed. It does not open file contents, follow links, or delete/modify anything. If the scan reaches its safety limits, the result is labelled partial.
 
 ## SFTP diagnostic
 
