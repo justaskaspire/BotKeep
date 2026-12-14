@@ -268,17 +268,24 @@ const resourceAliases = {
   memoryused: "memoryUsed",
   memorylimitmb: "memoryLimit",
   memorylimit: "memoryLimit",
+  memoryavailablemb: "memoryAvailable",
+  ramusedmb: "memoryUsed",
+  ramlimitmb: "memoryLimit",
+  ramavailablemb: "memoryAvailable",
   cpuusedpercent: "cpuUsed",
   cpuusagepercent: "cpuUsed",
   cpupercent: "cpuUsed",
   cpulimitpercent: "cpuLimit",
   cpulimit: "cpuLimit",
+  cpuavailablepercent: "cpuAvailable",
   storageusedmb: "storageUsed",
   diskusedmb: "storageUsed",
   storageused: "storageUsed",
   storagelimitmb: "storageLimit",
   disklimitmb: "storageLimit",
   storagelimit: "storageLimit",
+  storageavailablemb: "storageAvailable",
+  diskavailablemb: "storageAvailable",
   networkrxbytes: "networkRx",
   networkreceivedbytes: "networkRx",
   networktxbytes: "networkTx",
@@ -330,21 +337,23 @@ function formatResources(data) {
   };
   visit(data);
   const lines = ["Resources"];
-  const addCapacity = (name, usedValue, limitValue, format) => {
+  const addCapacity = (name, usedValue, availableValue, limitValue, format) => {
     const used = format(usedValue), limit = format(limitValue);
-    if (!used && !limit) return;
+    if (!used && availableValue == null && !limit) return;
     const rawUsed = Number(usedValue), rawLimit = Number(limitValue);
-    const available = Number.isFinite(rawUsed) && Number.isFinite(rawLimit) && rawLimit >= rawUsed
-      ? format(rawLimit - rawUsed) : null;
+    const available = availableValue != null
+      ? format(availableValue)
+      : Number.isFinite(rawUsed) && Number.isFinite(rawLimit) && rawLimit >= rawUsed
+        ? format(rawLimit - rawUsed) : null;
     const details = [];
     if (used) details.push("Used: " + used);
     if (available) details.push("Available: " + available);
     if (limit) details.push("Limit: " + limit);
     lines.push("• " + name + " — " + details.join(" · "));
   };
-  addCapacity("RAM", found.memoryUsed, found.memoryLimit, formatMegabytes);
-  addCapacity("Storage", found.storageUsed, found.storageLimit, formatMegabytes);
-  addCapacity("CPU", found.cpuUsed, found.cpuLimit, formatPercent);
+  addCapacity("RAM", found.memoryUsed, found.memoryAvailable, found.memoryLimit, formatMegabytes);
+  addCapacity("Storage", found.storageUsed, found.storageAvailable, found.storageLimit, formatMegabytes);
+  addCapacity("CPU", found.cpuUsed, found.cpuAvailable, found.cpuLimit, formatPercent);
   return lines.length > 1 ? lines.join("\n") : "Botkeep hasn't reported resource measurements for this app.";
 }
 
