@@ -152,7 +152,13 @@ async function handleCallback(query, env) {
     return;
   }
 
-  if (data === "cancel:temp") {\n    await answerCallback(env, query.id, "Cleanup cancelled.");\n    await editMessage(env, chat, message.message_id, "Cleanup cancelled. No files were changed.", dashboardKeyboard());\n    return;\n  }\n\n  if (data.startsWith("cancel:")) {
+  if (data === "cancel:temp") {
+    await answerCallback(env, query.id, "Cleanup cancelled.");
+    await editMessage(env, chat, message.message_id, "Cleanup cancelled. No files were changed.", dashboardKeyboard());
+    return;
+  }
+
+  if (data.startsWith("cancel:")) {
     await answerCallback(env, query.id, "Cancelled.");
     await editMessage(env, chat, message.message_id, "Action cancelled.", dashboardKeyboard());
     return;
