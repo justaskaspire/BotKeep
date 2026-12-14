@@ -167,7 +167,7 @@ function collect(value, rows, depth = 0) {
   }
 }
 
-function formatStatus(data) {
+function formatStatus(data, includeExtras = true) {
   const name = findField(data, "name") || findField(data, "workloadname") || "Your application";
   const status = findField(data, "status") ?? findField(data, "state");
   const normalizedStatus = String(status ?? "").toLowerCase();
@@ -216,7 +216,7 @@ function formatStatus(data) {
   const requested = findField(data, "requestedat");
   if (requested != null) lines.push("• Operation requested: " + formatDate(requested));
 
-  if (lines.length === 1) {
+  if (lines.length === 1 && includeExtras) {
     const extras = [];
     collect(data, extras);
     lines.push(...extras);
@@ -393,7 +393,7 @@ function formatRunningCommit(data) {
 }
 
 function formatDashboard(data) {
-  return [formatStatus(data), formatResources(data), formatRunningCommit(data)].join("\n\n");
+  return [formatStatus(data, false), formatResources(data), formatRunningCommit(data)].join("\n\n");
 }
 
 export function formatPlainLanguage(input, action = "status") {
