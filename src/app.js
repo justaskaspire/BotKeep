@@ -68,9 +68,6 @@ async function handleMessage(message, env) {
     case "/pull":
       await askConfirmation(env, chat, "pull");
       break;
-    case "/deploy":
-      await sendMessage(env, chat, await deploymentGuidance(env));
-      break;
     case "/restart":
       await askConfirmation(env, chat, "restart");
       break;
