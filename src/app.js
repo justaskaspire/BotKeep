@@ -75,6 +75,9 @@ async function handleMessage(message, env) {
     case "/storage":
       await runTempInspection(env, chat);
       break;
+    case "/clear-temp":
+      await askTempCleanup(env, chat);
+      break;
     case "/pull":
       await askConfirmation(env, chat, "pull");
       break;
@@ -114,6 +117,18 @@ async function handleCallback(query, env) {
     return;
   }
 
+  if (data === "temp:clear:ask") {
+    await answerCallback(env, query.id, "Checking safe cleanup conditions…");
+    await askTempCleanup(env, chat);
+    return;
+  }
+
+  if (data === "temp:clear:confirm") {
+    await answerCallback(env, query.id, "Rechecking and cleaning eligible files…");
+    await executeTempCleanup(env, chat, message.message_id);
+    return;
+  }
+
   if (data === "read:logs") {
     await answerCallback(env, query.id, "Loading logs…");
     await runReadAction(env, chat, "logs", "Recent logs");
@@ -137,7 +152,7 @@ async function handleCallback(query, env) {
     return;
   }
 
-  if (data.startsWith("cancel:")) {
+  if (data === "cancel:temp") {\n    await answerCallback(env, query.id, "Cleanup cancelled.");\n    await editMessage(env, chat, message.message_id, "Cleanup cancelled. No files were changed.", dashboardKeyboard());\n    return;\n  }\n\n  if (data.startsWith("cancel:")) {
     await answerCallback(env, query.id, "Cancelled.");
     await editMessage(env, chat, message.message_id, "Action cancelled.", dashboardKeyboard());
     return;
@@ -180,6 +195,7 @@ function dashboardKeyboard() {
       [{ text: "⬇️ Pull latest commit", callback_data: "ask:pull" }],
       [{ text: "🔐 Test SFTP connection", callback_data: "sftp:test" }],
       [{ text: "📦 Inspect temp storage", callback_data: "temp:inspect" }],
+      [{ text: "🧹 Clear abandoned media files", callback_data: "temp:clear:ask" }],
       [
         { text: "▶️ Start", callback_data: "ask:start" },
         { text: "⏹ Stop", callback_data: "ask:stop" },
@@ -429,6 +445,198 @@ async function runTempInspection(env, chatId) {
         console.error("Could not close SFTP session:", safeError(error));
       }
     }
+  }
+}
+
+
+const TEMP_MEDIA_EXTENSIONS = new Set([
+  ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".mpg", ".mpeg",
+  ".ts", ".3gp", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac",
+]);
+
+function extractWorkloadStatus(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 7) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = extractWorkloadStatus(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (["status", "state"].includes(String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]/g, " ").toLowerCase().replace(/\s/g, "")) &&
+        typeof child === "string") return child.toLowerCase().trim();
+  }
+  for (const child of Object.values(value)) {
+    const found = extractWorkloadStatus(child, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function getStoppedWorkloadStatus(env) {
+  const result = await callBotkeep(env, "dashboard");
+  if (!result.ok) return { safe: false, status: null, reason: "BotKeep's current workload status could not be verified." };
+  const status = extractWorkloadStatus(result.data);
+  const stoppedStates = new Set(["stopped", "offline", "inactive", "failed", "crashed"]);
+  return {
+    safe: stoppedStates.has(status),
+    status,
+    reason: status
+      ? "BotKeep currently reports the workload as " + status + "."
+      : "BotKeep did not provide a clear workload status.",
+  };
+}
+
+async function scanEligibleTempMedia(sftp) {
+  const root = await sftp.realpath("/temp");
+  if (root !== "/temp") throw new Error("The temporary folder did not resolve to the exact /temp path.");
+  const rootAttrs = await sftp.stat(root);
+  if (!rootAttrs.isDirectory) throw new Error("/temp is not a directory.");
+
+  const report = { files: [], bytes: 0, directories: 0, skipped: 0, visited: 0 };
+  const MAX_ENTRIES = 600;
+  const MAX_DEPTH = 6;
+
+  async function walk(directory, relative, depth) {
+    if (depth > MAX_DEPTH) throw new Error("The temporary folder is deeper than the safety limit.");
+    const entries = await sftp.list(directory);
+    for (const entry of entries) {
+      if (entry.filename === "." || entry.filename === "..") continue;
+      if (++report.visited > MAX_ENTRIES) throw new Error("The temporary folder exceeds the 600-entry safety limit.");
+      const name = String(entry.filename || "");
+      if (!name || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+        throw new Error("An unsafe filename was found. Cleanup was cancelled.");
+      }
+      const path = directory + "/" + name;
+      const relativePath = relative ? relative + "/" + name : name;
+      const attrs = entry.attrs || {};
+      const permissions = Number(attrs.permissions);
+      if (!Number.isFinite(permissions)) {
+        report.skipped++;
+        continue;
+      }
+      const kind = permissions & 0o170000;
+      if (kind === 0o120000) {
+        report.skipped++;
+        continue;
+      }
+      if (kind === 0o040000 && attrs.isDirectory) {
+        report.directories++;
+        await walk(path, relativePath, depth + 1);
+      } else if (kind === 0o100000) {
+        const dot = name.lastIndexOf(".");
+        const extension = dot >= 0 ? name.slice(dot).toLowerCase() : "";
+        if (TEMP_MEDIA_EXTENSIONS.has(extension)) {
+          const size = Number(attrs.size);
+          if (!Number.isFinite(size) || size < 0) throw new Error("A media file has an unknown size. Cleanup was cancelled.");
+          report.files.push({ path, relativePath, size });
+          report.bytes += size;
+        }
+      } else {
+        report.skipped++;
+      }
+    }
+  }
+
+  await walk(root, "", 0);
+  return report;
+}
+
+async function withSftp(env, operation) {
+  const { connect } = await import("edgeport/sftp");
+  const sftp = await connect({
+    hostname: env.SFTP_HOST || "node18.botkeep.cloud",
+    port: Number(env.SFTP_PORT || 2039),
+    username: env.SFTP_USERNAME,
+    password: env.SFTP_PASSWORD,
+    timeoutMs: 10000,
+  });
+  try { return await operation(sftp); }
+  finally { try { await sftp.close(); } catch (error) { console.error("Could not close SFTP session:", safeError(error)); } }
+}
+
+async function askTempCleanup(env, chatId) {
+  if (!env.SFTP_USERNAME || !env.SFTP_PASSWORD) {
+    await sendMessage(env, chatId, "SFTP isn't configured. No files were changed.", dashboardKeyboard());
+    return;
+  }
+  const state = await getStoppedWorkloadStatus(env);
+  if (!state.safe) {
+    await sendMessage(env, chatId, "🛑 Cleanup blocked. " + state.reason + " Stop the bot and try again. No files were changed.", dashboardKeyboard());
+    return;
+  }
+  try {
+    const report = await withSftp(env, (sftp) => scanEligibleTempMedia(sftp));
+    const output = [
+      "🧹 TEMP CLEANUP PREVIEW",
+      "",
+      "Bot status: " + state.status,
+      "Eligible media files: " + report.files.length,
+      "Potential space to free: " + formatStorageBytes(report.bytes),
+      "",
+      report.files.length
+        ? report.files.slice(0, 12).map(file => "• " + cleanDisplayText(file.relativePath, 100) + " — " + formatStorageBytes(file.size)).join("\n")
+        : "No supported temporary media files were found.",
+      "",
+      report.skipped ? "Unclassified entries / links to preserve: " + report.skipped : "No unclassified entries found.",
+      "",
+      "Only recognized media files inside /temp will be deleted. Source code, .env, sessions, other data and folders will be preserved.",
+      "The bot status and file list will be checked again before deletion.",
+    ].join("\n");
+    await sendMessage(env, chatId, output, report.files.length ? {
+      inline_keyboard: [[
+        { text: "🗑 Confirm cleanup", callback_data: "temp:clear:confirm" },
+        { text: "Cancel", callback_data: "cancel:temp" },
+      ]],
+    } : dashboardKeyboard());
+  } catch (error) {
+    console.error("Temp cleanup preview failed:", safeError(error));
+    await sendMessage(env, chatId, "❌ Cleanup preview failed safely: " + cleanDisplayText(safeError(error), 180) + ". No files were changed.", dashboardKeyboard());
+  }
+}
+
+async function executeTempCleanup(env, chatId, messageId) {
+  const state = await getStoppedWorkloadStatus(env);
+  if (!state.safe) {
+    await editMessage(env, chatId, messageId, "🛑 Cleanup cancelled. " + state.reason + " No files were changed.", dashboardKeyboard());
+    return;
+  }
+  try {
+    const result = await withSftp(env, async (sftp) => {
+      const report = await scanEligibleTempMedia(sftp);
+      let deleted = 0;
+      let freed = 0;
+      const failures = [];
+      for (const file of report.files) {
+        try {
+          await sftp.remove(file.path);
+          deleted++;
+          freed += file.size;
+        } catch (error) {
+          failures.push(file.relativePath + ": " + safeError(error));
+        }
+      }
+      return { deleted, freed, failures, candidates: report.files.length };
+    });
+    const lines = [
+      "🧹 TEMP CLEANUP RESULT",
+      "",
+      "Files deleted: " + result.deleted + " / " + result.candidates,
+      "Space freed (sum of deleted file sizes): " + formatStorageBytes(result.freed),
+      "Bot status before cleanup: " + state.status,
+      "",
+      result.failures.length
+        ? "Some files could not be deleted:\n" + result.failures.slice(0, 5).map(item => "• " + cleanDisplayText(item, 180)).join("\n")
+        : "All eligible files were deleted successfully.",
+      "",
+      "No source code, .env, session files, non-media files or folders were deleted.",
+      "Use /status to check the bot, then start it when ready.",
+    ].join("\n");
+    await editMessage(env, chatId, messageId, lines, dashboardKeyboard());
+  } catch (error) {
+    console.error("Temp cleanup failed:", safeError(error));
+    await editMessage(env, chatId, messageId, "❌ Cleanup stopped safely: " + cleanDisplayText(safeError(error), 180) + ". Check /temp again. No other files were targeted.", dashboardKeyboard());
   }
 }
 
